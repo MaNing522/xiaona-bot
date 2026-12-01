@@ -76,6 +76,8 @@ public class XiaonaMod implements ModInitializer {
                 whitelistGate.setServer(server);
                 whitelistGate.onServerStarted();
             }
+            // 热力图数据落在当前存档里（data/xiaona-heatmap.json），启动后才知道存档路径
+            if (positions != null) positions.attachServer(server);
             startListen(server);
             if (bridge != null) bridge.logCapabilities();
         });

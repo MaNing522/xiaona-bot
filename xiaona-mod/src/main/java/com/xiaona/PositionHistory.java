@@ -8,6 +8,7 @@ import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.WorldSavePath;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,7 +26,8 @@ import java.util.Map;
  * 不再按固定间隔记点：玩家每踏进一个新区块就记一条 <b>区块坐标</b>（同一区块只保留首次/最近时间，
  * 并在每次重新踏进来时累加"进入次数"），所以图上看到的是"他加载过哪些区块、各走过几次"，
  * 不是按时间采样的轨迹点。
- * 数据永久保存在 {@code config/xiaona-heatmap.json}（定期落盘 + 停服时落盘），
+ * 数据保存在<b>当前 MC 存档</b>的 {@code data/xiaona-heatmap.json}（定期落盘 + 停服时落盘），
+ * 跟着存档一起备份/迁移；旧版本存在 {@code config/xiaona-heatmap.json} 的数据会在首次启动时自动迁移。
  * HTTP 线程用 {@link #snapshot(long)} 按时间筛选读取。
  */
 public final class PositionHistory {
@@ -43,18 +45,47 @@ public final class PositionHistory {
     private final Map<String, Map<String, Series>> data = new HashMap<>();
     /** 玩家名 → 上次所在位置（维度|区块 key）：只有换了区块/维度才把新区块的次数 +1 */
     private final Map<String, String> lastPlace = new HashMap<>();
-    private final Path file = FabricLoader.getInstance().getConfigDir().resolve("xiaona-heatmap.json");
+    /** 存档里的数据文件；服务端启动后由 {@link #attachServer(MinecraftServer)} 确定 */
+    private Path file;
     private final long saveMs;
     private long lastSave = System.currentTimeMillis();
 
     public PositionHistory(int saveSec) {
         this.saveMs = Math.max(5, saveSec) * 1000L;
+    }
+
+    /**
+     * 绑定到当前存档：数据落在 {@code <存档目录>/data/xiaona-heatmap.json}，
+     * 存档里还没有时把旧位置 {@code config/xiaona-heatmap.json} 迁过来（旧文件保留不动）。
+     */
+    public void attachServer(MinecraftServer server) {
+        if (server == null || file != null) return;
+        Path dir = server.getSavePath(WorldSavePath.ROOT).resolve("data");
+        Path target = dir.resolve("xiaona-heatmap.json");
+        try {
+            Files.createDirectories(dir);
+        } catch (Exception ignored) {
+        }
+        if (!Files.isRegularFile(target)) {
+            Path legacy = FabricLoader.getInstance().getConfigDir().resolve("xiaona-heatmap.json");
+            if (Files.isRegularFile(legacy)) {
+                try {
+                    Files.copy(legacy, target);
+                    BotState.log("[热力图] 已把旧数据从 config/ 迁移到存档: " + target);
+                } catch (Exception e) {
+                    BotState.error("[热力图] 旧数据迁移失败: " + e.getMessage());
+                }
+            }
+        }
+        file = target;
         load();
+        BotState.log("[热力图] 数据文件: " + file);
     }
 
     /** 服务端每个 tick 调用一次：同一区块只刷新"最近时间"，重新踏进来才累加次数 */
     public void onTick(MinecraftServer server) {
         if (server == null) return;
+        if (file == null) attachServer(server);
         long now = System.currentTimeMillis();
         List<ServerPlayerEntity> players = server.getPlayerManager().getPlayerList();
         synchronized (lock) {
@@ -92,6 +123,8 @@ public final class PositionHistory {
 
     /** 停服前/定时落盘 */
     public void saveNow() {
+        Path f = file;
+        if (f == null) return;
         JsonObject root = new JsonObject();
         root.addProperty("version", 2);
         JsonObject players = new JsonObject();
@@ -117,8 +150,8 @@ public final class PositionHistory {
         }
         root.add("players", players);
         try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(root), StandardCharsets.UTF_8);
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, GSON.toJson(root), StandardCharsets.UTF_8);
             lastSave = System.currentTimeMillis();
         } catch (Exception ignored) {
             // 写盘失败不影响在线采样，下次再试
@@ -164,9 +197,10 @@ public final class PositionHistory {
     }
 
     private void load() {
-        if (!Files.isRegularFile(file)) return;
+        Path f = file;
+        if (f == null || !Files.isRegularFile(f)) return;
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(Files.readString(f, StandardCharsets.UTF_8)).getAsJsonObject();
             JsonElement pj = root.get("players");
             if (pj == null || !pj.isJsonObject()) return;
             for (Map.Entry<String, JsonElement> pe : pj.getAsJsonObject().entrySet()) {
