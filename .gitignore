@@ -47,3 +47,5 @@ _tk_repro.mjs
 .DS_Store
 Thumbs.db
 desktop.ini
+# 本地 MC 测试服（镜像远端，不入库）
+mc-test/
