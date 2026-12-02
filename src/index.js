@@ -2114,7 +2114,7 @@ async function handleCommand(event, text) {
                     : '❌ 绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
             }
             if (!arg) {
-                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n绑定后，桥接群的 QQ 消息会转发进游戏给你；每个QQ最多 ${limitOf(uid)} 个。`);
+                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线（如 小明 / Steve），绑定后群里消息会转发进游戏给你；每个QQ最多 ${limitOf(uid)} 个。`);
             }
             const r = startBind(uid, arg);
             if (!r.ok) return sendReply(event, `❌ ${r.error}`);

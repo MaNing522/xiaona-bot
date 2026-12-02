@@ -948,7 +948,7 @@ ${XN_CONFIRM_CSS}
   <div class="hint">这里只能管理你自己 QQ 下的绑定。解绑后被封禁/白名单会同步更新。</div>
   <div class="list" id="list"><span class="hint">加载中…</span></div>
   <div class="row" style="margin-top:12px">
-    <input id="gid" placeholder="要绑定的游戏ID，如 Steve" style="flex:1;min-width:160px">
+    <input id="gid" placeholder="要绑定的游戏ID，如 小明 / Steve（支持中文）" style="flex:1;min-width:160px">
     <button id="start" class="ghost">发送验证</button>
   </div>
   <div id="verifyBox" style="display:none;margin-top:10px">
