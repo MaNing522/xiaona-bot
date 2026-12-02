@@ -2114,7 +2114,7 @@ async function handleCommand(event, text) {
                     : '❌ 绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
             }
             if (!arg) {
-                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线（如 小明 / Steve），绑定后群里消息会转发进游戏给你；每个QQ最多 ${limitOf(uid)} 个。`);
+                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线，可以直接用游戏里的中文名（如 小明 / Steve）；绑定后即可进服，群里消息也会转发进游戏。每个QQ最多 ${limitOf(uid)} 个。`);
             }
             const r = startBind(uid, arg);
             if (!r.ok) return sendReply(event, `❌ ${r.error}`);
@@ -3939,7 +3939,7 @@ async function runGameCommand({ player, text, isPrivate }) {
     // 绑定要过图形验证码，图片发不进游戏；直接引导去 QQ 群
     // （否则会给 'mc:<玩家名>' 这种占位身份建一条无意义的绑定记录）
     if (/^#绑定(?:\s|$)/.test(raw)) {
-        return '绑定要过图形验证码，来 QQ 群发 #绑定 <游戏ID> 吧。';
+        return '绑定要过图形验证码，来 QQ 群发 #绑定 <游戏ID> 吧（支持中文名，如 小明）。';
     }
 
     const sink = [];
@@ -4416,7 +4416,7 @@ function hintNobodyBound() {
     bindHintAt = now;
     callApi('send_group_msg', {
         group_id: Number(MC_BRIDGE_GROUP),
-        message: [segText('ℹ️ 还没有人绑定游戏ID，群消息暂时不会转发进游戏。\n发送 #绑定 <游戏ID> 绑定后即可收到。')],
+        message: [segText('ℹ️ 还没有人绑定游戏ID，群消息暂时不会转发进游戏。\n发送 #绑定 <游戏ID>（支持中文名）绑定后即可收到。')],
     }).catch(() => {});
 }
 
