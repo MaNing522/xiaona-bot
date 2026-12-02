@@ -2120,7 +2120,7 @@ async function handleCommand(event, text) {
             if (!r.ok) return sendReply(event, `❌ ${r.error}`);
             return sendReply(event, [
                 segImageB64(r.image),
-                segText(`🔐 请把图中 4 位数字发给我（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
+                segText(`🔐 请把图中 4 位数字发到群里（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
                     + `绑定目标：${r.gameId}（第 ${r.count}/${limitOf(uid)} 个）`),
             ]);
         }
@@ -3096,7 +3096,29 @@ async function onPoke(event) {
         for (const [k, v] of pokeCooldown) if (now - v > 60_000) pokeCooldown.delete(k);
     }
 
-    const line = POKE_LINES[Math.floor(Math.random() * POKE_LINES.length)];
+    // 回应交给 AI 生成（带对方身份和上下文），AI 不可用或没给出内容时再用固定句兜底
+    let line = '';
+    try {
+        const meta = await getMemberMeta(event);
+        const role = perm.role(uid);
+        const tier = perm.TIER_META[role] || perm.TIER_META.guest;
+        const memKey = memoryKeyOf(event, meta.name);
+        const r = await aiReply({
+            metaLine: `[当前对话:${gid ? '群聊' : '私信'}|对话ID:${gid || uid}][名称:${meta.name}| QQ:${uid}|身份:${tier.name}|好感度:${perm.getFavor(uid)}%|群头衔:${meta.title}]消息内容:[ （${meta.name} 戳了你一下，没说话）]`,
+            memory: memoryContext(memKey, undefined, { withHistory: false }),
+            role,
+            allowSearch: false,
+            allowVoice: false,
+            userId: uid,
+            ctx: buildAgentCtx(memKey, uid, { groupId: gid }),
+        });
+        line = String((r && r.reply) || '').trim();
+        // 戳一戳只回一条，别把多段回复刷成好几条消息
+        if (line) line = splitReplies(line, 1)[0] || '';
+    } catch (e) {
+        logger.warn('[戳一戳] AI 生成回应失败，改用固定回复:', e.message);
+    }
+    if (!line) line = POKE_LINES[Math.floor(Math.random() * POKE_LINES.length)];
     try {
         if (gid) {
             await callApi('send_group_msg', { group_id: Number(gid), message: [segAt(uid), segText(' ' + line)] });

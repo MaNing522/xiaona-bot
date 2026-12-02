@@ -579,7 +579,7 @@ export function listOf(qq) {
   const ids = getGameIdsOf(qq);
   if (!ids.length) {
     return `📭 你还没有绑定游戏ID。\n发送 #绑定 <游戏ID> 开始绑定（需输入图形验证码）。\n`
-      + `绑定后，桥接群里的 QQ 消息会转发进游戏给你；每个QQ最多 ${maxPerQq} 个。`;
+      + `绑定后，你就可以进服玩耍了；每个QQ最多 ${maxPerQq} 个。`;
   }
   return `📋 你的绑定（${ids.length}/${maxPerQq}）：${ids.join('、')}\n#解绑 <游戏ID> 可解除，或 #解绑 all 全部清空。`;
 }
