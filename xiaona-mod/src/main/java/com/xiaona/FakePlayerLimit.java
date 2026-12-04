@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * OP 和后台不限。服务端**没装 carpet 时整段逻辑不介入**，因为 {@code /player} 命令根本不存在。
  *
  * <p>carpet 不记录"这个假人是谁召唤的"，所以这里自己记账：命令放行时把假人名字记到执行者名下，
- * 每次判定前把已经下线的名字剔掉（假人 leave / 被杀 / 掉线都会从玩家列表消失），
+ * 每次判定前把已经下线的名字剔掉（假人 kill / 被清理 / 掉线都会从玩家列表消失），
  * 所以名额会被自动回收；服务端重启后假人也不会存活，记账从头开始，不会出现"永久占位"。
  *
  * <p>拦的是所有命令的统一入口（1.21.11 的 {@code CommandManager#parseAndExecute}，
@@ -63,7 +63,7 @@ public final class FakePlayerLimit {
         int max = Math.max(1, c.maxFakePlayersPerPlayer);
         if (owned.size() >= max && !owned.contains(name)) {
             player.sendMessage(Text.literal("[小钠] 非 OP 最多同时召唤 " + max + " 个假人，"
-                    + "先让一个假人下线（/player <名字> leave）再来。"));
+                    + "先让一个假人下线（/player <名字> kill）再来。"));
             BotState.log("[假人限制] " + player.getName().getString() + " 想召唤 " + name
                     + "，已有 " + owned.size() + " 个，已拦截。");
             return true;
