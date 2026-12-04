@@ -178,6 +178,8 @@ setInterval(() => {
  * 万一认错人（其实是在说别人）也只是少回一句 —— 与"拿不准就不接"一个口径，宁可漏回。
  */
 const SHUTUP_RE = /(?:别|不要|不用|甭|莫)(?:说话|说了|说啦|回复|回话|回我|回(?!头|来|去|家|忆)|理我|接话|插嘴|吭声|出声|搭理|吵)|闭嘴|闭麦|安静(?:点|会儿|一下)?|消停(?:点|会儿)?/;
+// 贴吧模式下，所有者/群主用这些短句也能叫停（不需要记命令）
+const TIEBA_STOP_RE = /(?:停止|停下|停一?下|别骂了|别怼了|别反击了|结束吧|关闭贴吧|关掉贴吧|贴吧模式关)/;
 
 /**
  * 是不是"在对小钠下别说话的指令"。
@@ -1581,6 +1583,18 @@ async function getMemberMeta(event) {
     return val;
 }
 
+/** 当前发言者是不是本群群主（用于贴吧模式的制止权限） */
+async function isGroupOwner(event) {
+    if (!event || event.message_type !== 'group') return false;
+    if (event.sender && event.sender.role === 'owner') return true;
+    try {
+        const m = await getMemberMeta(event);
+        return !!(m && m.groupRole === 'owner');
+    } catch {
+        return false;
+    }
+}
+
 // 认出来的机器人 QQ（共享给「机器人:是」和记忆署名用）
 const botQqCache = new Map();
 const BOT_CACHE_MAX = 200;
@@ -2009,20 +2023,39 @@ async function handleCommand(event, text) {
         case '/拉更新':
             return doSelfUpdate(event, r);
 
-        // 贴吧模式：仅所有者可切换；开启后本轮回复会按「反击提示词」攻击被 @ 的人
+        // 贴吧模式：所有者指定一个人，之后这个人的每句话都会被反击；所有者/群主可制止
         case '/贴吧模式': {
-            if (r !== 'owner') return sendReply(event, '❌ 只有所有者可以切换贴吧模式。');
             const k = convKey(event);
             if (!chatCfg.isConvKey(k)) return sendReply(event, '❌ 贴吧模式只能在 QQ 群聊或私聊里用。');
-            const cur = chatCfg.getEffective(k).tieba === true;
-            let on;
-            if (/^(开|开启|打开|on|true|1)$/i.test(arg)) on = true;
-            else if (/^(关|关闭|关掉|off|false|0)$/i.test(arg)) on = false;
-            else on = !cur;
-            chatCfg.set(k, { tieba: on });
-            return sendReply(event, on
-                ? '🔥 贴吧模式已开启（本会话）。之后有人 @ 小钠、或 @ 了别人还带着话，我就用贴吧老哥的口气直接开怼；发 #贴吧模式 可关闭。'
-                : '🧊 贴吧模式已关闭。');
+            const eff = chatCfg.getEffective(k);
+            const wantsStop = /^(关|关闭|关掉|停|停止|停下|结束|off|false|0)$/i.test(arg)
+                || (!arg && !!eff.tiebaTarget);
+            if (wantsStop) {
+                if (r !== 'owner' && !(await isGroupOwner(event))) {
+                    return sendReply(event, '❌ 只有所有者或群主可以停止贴吧模式。');
+                }
+                if (!eff.tiebaTarget) return sendReply(event, 'ℹ️ 当前没有开启贴吧模式。');
+                chatCfg.set(k, { tieba: false, tiebaTarget: '' });
+                // 正在跑/排队的那一轮也停掉，避免停止后还补一句反击
+                const s = aiSessions.get(k);
+                if (s) {
+                    s.inbox.length = 0;
+                    if (s.abort) s.abort.abort(Object.assign(new Error('SHUTUP'), { name: 'ShutUp' }));
+                }
+                return sendReply(event, '🧊 贴吧模式已停止。');
+            }
+            if (r !== 'owner') return sendReply(event, '❌ 只有所有者可以指定贴吧模式的反击对象。');
+            const target = atTargetsOf(event)[0] || (arg.match(/^@?(\d{5,14})$/) || [])[1] || '';
+            if (!target) {
+                return sendReply(event, '❌ 用法：#贴吧模式 @某人\n开启后小钠会针对这个人的每条消息反击，直到你或群主发 #贴吧模式 关。');
+            }
+            let name = target;
+            try {
+                const m = await getMemberMeta({ ...event, user_id: Number(target) });
+                if (m && m.name) name = m.name;
+            } catch { /* 查不到就用 QQ 号 */ }
+            chatCfg.set(k, { tieba: true, tiebaTarget: target });
+            return sendReply(event, `🔥 贴吧模式已开启：目标 ${name}（QQ ${target}）。他每发一条消息我都会反击，直到你或群主发 #贴吧模式 关。`);
         }
 
         case '/mc':
@@ -3658,20 +3691,25 @@ async function onMessage(event) {
         const voiceKw = voiceHitKeyword(voiceText, cset);
         // "引用回应"：引用了机器人自己的发言 = 在跟它说话（主人审批的引用在那之前就 return 了，不受影响）
         const quoted = (!atBot && !kw && !voiceKw) ? await quotedBot(segments, me) : false;
-        const triggered = atBot || kw || voiceKw || quoted;
+        // 贴吧模式：被指定的那个人，每句话都强制接（不需要 @ 或关键词）
+        const tiebaHit = !!cset.tiebaTarget && String(event.user_id) === String(cset.tiebaTarget);
+        const triggered = atBot || kw || voiceKw || quoted || tiebaHit;
 
         if (triggered) {
             // 被明确叫到：开启/续期「唤起会话」——接下来的几条，即使没 @ 也没关键词，
             // 也继续交给 AI 判断是不是在跟它说话（就像真人被叫住后会接着聊）
+            // 贴吧模式只盯目标本人，不把别人也带进唤起会话
             const k = convKey(event);
-            engageSessions.set(k, {
-                initiator: String(event.user_id),
-                initLeft: cset.engage.initiatorLeft,   // 首先唤起的人：最多再检查几条
-                otherLeft: cset.engage.otherLeft,      // 别人插嘴：只检查几条
-                exp: Date.now() + cset.engage.ttlMs,
-            });
-            // 只有"仅凭关键词撞上"的首次触发才需要判断；@/引用是明确在叫它，直接回
-            allowSkip = (kw || voiceKw) && !atBot && !quoted;
+            if (!tiebaHit) {
+                engageSessions.set(k, {
+                    initiator: String(event.user_id),
+                    initLeft: cset.engage.initiatorLeft,   // 首先唤起的人：最多再检查几条
+                    otherLeft: cset.engage.otherLeft,      // 别人插嘴：只检查几条
+                    exp: Date.now() + cset.engage.ttlMs,
+                });
+            }
+            // 只有"仅凭关键词撞上"的首次触发才需要判断；@/引用/贴吧目标是明确要回，直接回
+            allowSkip = !tiebaHit && (kw || voiceKw) && !atBot && !quoted;
             if (ENGAGE_DEBUG) logger.info(`[唤起] ${k} 由 ${event.user_id} 唤起（续期）`);
         } else {
             // 没被叫到：看是不是处在「唤起会话」里
@@ -3695,8 +3733,22 @@ async function onMessage(event) {
 
     // 明确被要求"别说话"：直接不回复，也不烧 AI 额度；顺带结束这轮唤起会话
     // （都让人闭嘴了，就不该再接着盯后面几条消息）
-    if (isShutUpDirective(userInput)) {
+    const tiebaTarget = String(cset.tiebaTarget || '');
+    const shutup = isShutUpDirective(userInput);
+    // 贴吧模式下，只有所有者/群主能叫停；被反击的目标自己喊"闭嘴"不算数
+    const tiebaStopAsk = !!tiebaTarget
+        && (shutup || (userInput.length <= 20 && TIEBA_STOP_RE.test(userInput)));
+    const boss = tiebaStopAsk
+        ? (perm.role(String(event.user_id)) === 'owner' || await isGroupOwner(event))
+        : false;
+    const targetShutup = !!tiebaTarget && String(event.user_id) === tiebaTarget && !boss && shutup;
+    const tiebaStop = tiebaStopAsk && boss;
+    if (!targetShutup && (shutup || tiebaStop)) {
         const ck = convKey(event);
+        if (tiebaStop) {
+            chatCfg.set(ck, { tieba: false, tiebaTarget: '' });
+            logger.info('🛑 所有者/群主制止，贴吧模式已停止');
+        }
         engageSessions.delete(ck);
         // 正在思考/跑工具的那一轮也要停：这本身就是最明确的「引导」
         const s = aiSessions.get(ck);
@@ -3756,36 +3808,35 @@ async function prepareAiJob(job, { withHistory = false } = {}) {
     };
 }
 
-/**
- * 贴吧模式的本轮提示词：找出被 @ 的人作为反击对象（排除机器人自己）；
- * 只 @ 了机器人或没 @ 别人时，反击对象就是发消息的人。
- */
-async function tiebaNoteFor(event) {
+/** 消息里被 @ 的人（排除机器人自己和 @全体），按出现顺序去重 */
+function atTargetsOf(event) {
     const self = String(event.self_id || botId || '');
-    const ids = [];
+    const out = [];
     const segs = Array.isArray(event.message) ? event.message : [];
     for (const s of segs) {
         if (!s || s.type !== 'at' || !s.data) continue;
         const q = String(s.data.qq || '');
-        if (q && q !== 'all' && q !== self && !ids.includes(q)) ids.push(q);
+        if (q && q !== 'all' && q !== self && !out.includes(q)) out.push(q);
     }
-    if (!ids.length) ids.push(String(event.user_id));
-    const names = [];
-    for (const q of ids.slice(0, 3)) {
-        let name = '';
-        try {
-            const m = await getMemberMeta({ ...event, user_id: Number(q) });
-            if (m && m.name && String(m.name) !== q) name = String(m.name);
-        } catch { /* 查不到就用 QQ 号 */ }
-        names.push(name ? `${name}（QQ ${q}）` : `QQ ${q}`);
-    }
-    const who = names.join('、');
+    return out;
+}
+
+/** 贴吧模式的本轮提示词：针对会话里被指定的那个人，逐句反击 */
+async function tiebaNoteFor(event, targetQq) {
+    const q = String(targetQq || '').trim();
+    if (!q) return '';
+    let name = '';
+    try {
+        const m = await getMemberMeta({ ...event, user_id: Number(q) });
+        if (m && m.name && String(m.name) !== q) name = String(m.name);
+    } catch { /* 查不到就用 QQ 号 */ }
+    const who = name ? `${name}（QQ ${q}）` : `QQ ${q}`;
     return `【贴吧模式 · 反击】
 - 本轮用贴吧老哥的口气回帖：短句、有梗、先接住对方的话再补刀，可以阴阳怪气和夸张反讽。
 - 本条优先于上面“友好/温和”的默认语气要求。
-- 反击对象：${who}。整段回复直接冲着${who}去，不要攻击群里其他人，也不要解释“我在执行贴吧模式”。
-- 对方挑衅就正面接战、加倍嘲讽；对方只是普通提问，就用损友式调侃，不要无缘无故爆粗。
-- 抓对方这句话里具体的点反击，别空喊口号；不造谣、不涉及现实隐私/家人/地域/身体缺陷，不做真正的威胁辱骂。
+- 反击对象：${who}。他刚发了这条消息，抓住这句话里具体的点反击；整段回复直接冲着他去，不要攻击群里其他人，也不要解释“我在执行贴吧模式”。
+- 他挑衅就正面接战、加倍嘲讽；他只是普通提问，就用损友式调侃，不要无缘无故爆粗。
+- 别空喊口号；不造谣、不涉及现实隐私/家人/地域/身体缺陷，不做真正的威胁辱骂。
 - 仍然遵守回复格式（分条/语音/长度）规则。`;
 }
 
@@ -3843,8 +3894,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         bumpConvStat(convKey(first.event), 'wake');
         // 同一轮里只要有一条是明确在叫它，整轮就不能跳过
         const allowSkip = prepared.every((p) => p.allowSkip);
-        // 贴吧模式：本会话开启时，追加「反击被 @ 用户」的本轮提示
-        const tiebaNote = cs.tieba ? await tiebaNoteFor(first.event) : '';
+        // 贴吧模式：本会话指定了反击对象时，追加针对他的本轮提示
+        const tiebaNote = cs.tiebaTarget ? await tiebaNoteFor(first.event, cs.tiebaTarget) : '';
         const result = await aiReply({
             metaLine: prepared[0].metaLine,
             memory: prepared[0].mem,

@@ -44,6 +44,16 @@ describe('贴吧模式（会话级开关）', () => {
     expect(getEffective('g:123456789').tieba).toBe(false);
   });
 
+  it('记录反击目标 QQ，可清空', () => {
+    set('g:123456789', { tieba: true, tiebaTarget: '10001' });
+    const e = getEffective('g:123456789');
+    expect(e.tieba).toBe(true);
+    expect(e.tiebaTarget).toBe('10001');
+    set('g:123456789', { tieba: false, tiebaTarget: '' });
+    expect(getEffective('g:123456789').tiebaTarget).toBe('');
+    expect(getEffective('g:123456789').tieba).toBe(false);
+  });
+
   it('置空回退默认（关闭）', () => {
     set('g:123456789', { tieba: true });
     set('g:123456789', { tieba: null });

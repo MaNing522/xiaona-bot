@@ -110,8 +110,8 @@ export function set(key, patch = {}) {
       else if (v === 1 || v === 0) cur[f] = v === 1;
     }
   }
-  // ---- 文本项：keyword / extraPrompt ----
-  for (const f of ['keyword', 'extraPrompt']) {
+  // ---- 文本项：keyword / extraPrompt / tiebaTarget（贴吧模式反击对象 QQ）----
+  for (const f of ['keyword', 'extraPrompt', 'tiebaTarget']) {
     if (f in patch) {
       const v = patch[f];
       const s = v === null || v === undefined ? '' : String(v).trim();
@@ -172,6 +172,7 @@ export function getEffective(key) {
     keyword: typeof o.keyword === 'string' ? o.keyword : (chat.keyword || ''),
     voice: typeof o.voice === 'boolean' ? o.voice : chat.voice !== false,
     tieba: o.tieba === true,
+    tiebaTarget: typeof o.tiebaTarget === 'string' ? o.tiebaTarget : '',
     extraPrompt: typeof o.extraPrompt === 'string' ? o.extraPrompt : (chat.extraPrompt || ''),
     notice: {
       enabled: typeof on.enabled === 'boolean' ? on.enabled : gn.enabled !== false,
