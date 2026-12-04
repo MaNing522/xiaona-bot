@@ -33,3 +33,30 @@ describe('进出群提醒（会话级覆盖）', () => {
     expect(e.notice.joinText).toContain('欢迎');
   });
 });
+
+describe('贴吧模式（会话级开关）', () => {
+  it('默认关闭，且可按会话单独开启/关闭', () => {
+    expect(getEffective('g:123456789').tieba).toBe(false);
+    set('g:123456789', { tieba: true });
+    expect(getEffective('g:123456789').tieba).toBe(true);
+    expect(getEffective('p:987654321').tieba).toBe(false);   // 不同会话互不影响
+    set('g:123456789', { tieba: false });
+    expect(getEffective('g:123456789').tieba).toBe(false);
+  });
+
+  it('记录反击目标 QQ，可清空', () => {
+    set('g:123456789', { tieba: true, tiebaTarget: '10001' });
+    const e = getEffective('g:123456789');
+    expect(e.tieba).toBe(true);
+    expect(e.tiebaTarget).toBe('10001');
+    set('g:123456789', { tieba: false, tiebaTarget: '' });
+    expect(getEffective('g:123456789').tiebaTarget).toBe('');
+    expect(getEffective('g:123456789').tieba).toBe(false);
+  });
+
+  it('置空回退默认（关闭）', () => {
+    set('g:123456789', { tieba: true });
+    set('g:123456789', { tieba: null });
+    expect(getEffective('g:123456789').tieba).toBe(false);
+  });
+});

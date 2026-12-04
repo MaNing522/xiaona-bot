@@ -64,7 +64,7 @@ public class Config {
         /** 踢出提示里展示的 QQ 群号（{group} 会被替换成它） */
         public String group = "714965699";
         /** 踢出时显示的文案；{group} 会被替换成群号 */
-        public String kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID> 完成绑定后再进服。";
+        public String kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID>（支持中文名，如 小明）完成绑定后再进服。";
     }
 
     /** MC 服务器侧的桥：向本机机器人推送游戏事件、接收它投递的文本 */
@@ -207,7 +207,7 @@ public class Config {
         if (whitelist.group == null) whitelist.group = "";
         whitelist.group = whitelist.group.trim();
         if (whitelist.kickMessage == null || whitelist.kickMessage.isBlank()) {
-            whitelist.kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID> 完成绑定后再进服。";
+            whitelist.kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID>（支持中文名，如 小明）完成绑定后再进服。";
         }
 
         if (heatmap == null) heatmap = new Heatmap();

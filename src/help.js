@@ -16,7 +16,7 @@ export const HELP_CMDS = [
   { c: '#mc <地址[:端口]>', d: '查询 MC 服务器状态', cat: '基础', role: 'all' },
   { c: '#赞助', d: '发赞赏码（收款二维码），支持服务器和小钠', cat: '基础', role: 'all' },
   { c: '#申请授权', d: '提交授权申请，等待主人审批', cat: '基础', role: 'all' },
-  { c: '#绑定 <游戏ID>', d: '绑定QQ到游戏ID（需输验证码），群里消息才会转发进游戏', cat: '绑定', role: 'all' },
+  { c: '#绑定 <游戏ID>', d: '绑定QQ到游戏ID（支持中文，如 小明；需输验证码），群里消息才会转发进游戏', cat: '绑定', role: 'all' },
   { c: '#我的绑定', d: '查看自己已绑定的游戏ID', cat: '绑定', role: 'all' },
   { c: '#解绑 <游戏ID|all>', d: '解除绑定（all=全部）', cat: '绑定', role: 'all' },
   { c: '#强制解绑 <QQ号> [游戏ID]', d: '主人/管理员强制解除他人绑定（不带游戏ID则清空该QQ）', cat: '绑定', role: 'admin' },
@@ -46,6 +46,7 @@ export const HELP_CMDS = [
   { c: '#余额矫正 <充值总金额> <已使用> [币种]', d: '矫正余额统计：直接设定累计充值总金额与已使用（元），之后充值在该基数上累加', cat: '主人', role: 'master' },
   { c: '#拒绝授权 <@或QQ>', d: '拒绝授权申请', cat: '主人', role: 'master' },
   { c: '#取消授权 <@或QQ>', d: '撤销授权（等同 #授权 <QQ> 3，设为普通用户）', cat: '主人', role: 'master' },
+  { c: '#贴吧模式 @某人 / #贴吧模式 关', d: '贴吧模式（仅所有者开启）：小钠会逐句反击指定的人，直到所有者或群主叫停', cat: '主人', role: 'owner' },
   { c: '#换名 <新昵称>', d: '修改机器人昵称', cat: '主人', role: 'master' },
   { c: '#更新', d: '从 GitHub 拉取最新代码并重启（直连失败自动换镜像站）', cat: '主人', role: 'master' },
   { c: '#换头像 <图片>', d: '更换机器人头像（自动裁剪）', cat: '主人', role: 'master' },
@@ -98,7 +99,8 @@ export function buildHelp(role, arg) {
     c.role === 'all' ||
     (c.role === 'auth' && role !== 'guest') ||
     (c.role === 'admin' && (role === 'admin' || isMaster)) ||
-    (c.role === 'master' && isMaster);
+    (c.role === 'master' && isMaster) ||
+    (c.role === 'owner' && role === 'owner');
   const cmds = HELP_CMDS.filter(allow);
   const a = String(arg || '').trim();
 

@@ -291,7 +291,7 @@ export function startBind(qq, gameId) {
   if (ban) return { ok: false, error: bannedMsg(ban) };
   const id = String(gameId || '').trim();
   if (!GAME_ID.test(id)) {
-    return { ok: false, error: '游戏ID 只能是 1-16 位中英文、数字或下划线，例如 Steve 或 小明' };
+    return { ok: false, error: '游戏ID 只能是 1-16 位中英文、数字或下划线（中文也算一个字），例如 Steve 或 小明' };
   }
   const ids = getGameIdsOf(key);
   if (ids.some((x) => x.toLowerCase() === id.toLowerCase())) {
@@ -363,7 +363,7 @@ export function answerCaptcha(qq, text) {
     handled: true,
     ok: true,
     msg: `✅ 绑定成功：${p.gameId}（${entry.ids.length}/${limitOf(key)}）\n`
-      + `之后群里有人发言，游戏里会显示成 [QQ][昵称][QQ号]：内容 转发给你这个账号。`,
+      + `游戏ID 支持中文；这个ID 现在可以直接进服，群里消息也会转发给你这个游戏账号。`,
   };
 }
 
@@ -406,7 +406,7 @@ export function unbind(qq, arg) {
   const key = String(qq);
   const entry = data.qq[key];
   const ids = entry && Array.isArray(entry.ids) ? entry.ids : [];
-  if (!ids.length) return { ok: false, error: '你还没有绑定任何游戏ID。发送 #绑定 <游戏ID> 开始绑定' };
+  if (!ids.length) return { ok: false, error: '你还没有绑定任何游戏ID。发送 #绑定 <游戏ID> 开始绑定（支持中文名）' };
 
   const a = String(arg || '').trim();
   if (!a) return { ok: false, error: `用法：#解绑 <游戏ID>，或 #解绑 all 清空。当前：${ids.join('、')}` };
@@ -579,7 +579,7 @@ export function listOf(qq) {
   const ids = getGameIdsOf(qq);
   if (!ids.length) {
     return `📭 你还没有绑定游戏ID。\n发送 #绑定 <游戏ID> 开始绑定（需输入图形验证码）。\n`
-      + `绑定后，桥接群里的 QQ 消息会转发进游戏给你；每个QQ最多 ${maxPerQq} 个。`;
+      + `绑定后，你就可以进服玩耍了；游戏ID 支持中文，每个QQ最多 ${maxPerQq} 个。`;
   }
-  return `📋 你的绑定（${ids.length}/${maxPerQq}）：${ids.join('、')}\n#解绑 <游戏ID> 可解除，或 #解绑 all 全部清空。`;
+  return `📋 你的绑定（${ids.length}/${maxPerQq}）：${ids.join('、')}\n#解绑 <游戏ID> 可解除（支持中文名），或 #解绑 all 全部清空。`;
 }
