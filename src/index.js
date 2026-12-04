@@ -2009,6 +2009,22 @@ async function handleCommand(event, text) {
         case '/拉更新':
             return doSelfUpdate(event, r);
 
+        // 贴吧模式：仅所有者可切换；开启后本轮回复会按「反击提示词」攻击被 @ 的人
+        case '/贴吧模式': {
+            if (r !== 'owner') return sendReply(event, '❌ 只有所有者可以切换贴吧模式。');
+            const k = convKey(event);
+            if (!chatCfg.isConvKey(k)) return sendReply(event, '❌ 贴吧模式只能在 QQ 群聊或私聊里用。');
+            const cur = chatCfg.getEffective(k).tieba === true;
+            let on;
+            if (/^(开|开启|打开|on|true|1)$/i.test(arg)) on = true;
+            else if (/^(关|关闭|关掉|off|false|0)$/i.test(arg)) on = false;
+            else on = !cur;
+            chatCfg.set(k, { tieba: on });
+            return sendReply(event, on
+                ? '🔥 贴吧模式已开启（本会话）。之后有人 @ 小钠、或 @ 了别人还带着话，我就用贴吧老哥的口气直接开怼；发 #贴吧模式 可关闭。'
+                : '🧊 贴吧模式已关闭。');
+        }
+
         case '/mc':
             if (!arg) return sendReply(event, '❌ 用法：#mc 服务器地址[:端口]，如 #mc play.example.com 或 #mc 1.2.3.4:25565');
             return doMc(event, arg);
@@ -3740,6 +3756,39 @@ async function prepareAiJob(job, { withHistory = false } = {}) {
     };
 }
 
+/**
+ * 贴吧模式的本轮提示词：找出被 @ 的人作为反击对象（排除机器人自己）；
+ * 只 @ 了机器人或没 @ 别人时，反击对象就是发消息的人。
+ */
+async function tiebaNoteFor(event) {
+    const self = String(event.self_id || botId || '');
+    const ids = [];
+    const segs = Array.isArray(event.message) ? event.message : [];
+    for (const s of segs) {
+        if (!s || s.type !== 'at' || !s.data) continue;
+        const q = String(s.data.qq || '');
+        if (q && q !== 'all' && q !== self && !ids.includes(q)) ids.push(q);
+    }
+    if (!ids.length) ids.push(String(event.user_id));
+    const names = [];
+    for (const q of ids.slice(0, 3)) {
+        let name = '';
+        try {
+            const m = await getMemberMeta({ ...event, user_id: Number(q) });
+            if (m && m.name && String(m.name) !== q) name = String(m.name);
+        } catch { /* 查不到就用 QQ 号 */ }
+        names.push(name ? `${name}（QQ ${q}）` : `QQ ${q}`);
+    }
+    const who = names.join('、');
+    return `【贴吧模式 · 反击】
+- 本轮用贴吧老哥的口气回帖：短句、有梗、先接住对方的话再补刀，可以阴阳怪气和夸张反讽。
+- 本条优先于上面“友好/温和”的默认语气要求。
+- 反击对象：${who}。整段回复直接冲着${who}去，不要攻击群里其他人，也不要解释“我在执行贴吧模式”。
+- 对方挑衅就正面接战、加倍嘲讽；对方只是普通提问，就用损友式调侃，不要无缘无故爆粗。
+- 抓对方这句话里具体的点反击，别空喊口号；不造谣、不涉及现实隐私/家人/地域/身体缺陷，不做真正的威胁辱骂。
+- 仍然遵守回复格式（分条/语音/长度）规则。`;
+}
+
 // AI 回复主流程（含搜索/语音/多条回复）
 // jobs：本轮要处理的消息（首条 + 同一个人连发的几条）；steered：运行中被引导进来的消息
 // opts.includeHistory：上一轮被打断过，这次把「最近对话」一并注入（默认不注入，靠 AI 自己 read_history）
@@ -3794,6 +3843,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         bumpConvStat(convKey(first.event), 'wake');
         // 同一轮里只要有一条是明确在叫它，整轮就不能跳过
         const allowSkip = prepared.every((p) => p.allowSkip);
+        // 贴吧模式：本会话开启时，追加「反击被 @ 用户」的本轮提示
+        const tiebaNote = cs.tieba ? await tiebaNoteFor(first.event) : '';
         const result = await aiReply({
             metaLine: prepared[0].metaLine,
             memory: prepared[0].mem,
@@ -3803,7 +3854,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
             allowImage: imgs.length > 0 && visionEnabled(),
             allowVoice: cs.voice,
             userId: String(first.event.user_id),
-            sessionNote: cs.extraPrompt, // 会话级补充提示词（未设置则空）
+            // 会话级补充提示词 + 贴吧模式反击提示（未设置则空）
+            sessionNote: [cs.extraPrompt, tiebaNote].filter(Boolean).join('\n\n'),
             signal,
             steer,
             // 同一个人连发的其他几条本来就属于这一轮，直接作为追加的 user 消息给模型

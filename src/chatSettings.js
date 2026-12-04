@@ -100,8 +100,8 @@ export function set(key, patch = {}) {
   if (!isConvKey(k)) return { ok: false, error: 'key 格式错误（g:群号 或 p:QQ号）' };
   const cur = JSON.parse(JSON.stringify(store[k] || {}));
 
-  // ---- 布尔项：reply / voice ----
-  for (const f of ['reply', 'voice']) {
+  // ---- 布尔项：reply / voice / tieba（贴吧模式） ----
+  for (const f of ['reply', 'voice', 'tieba']) {
     if (f in patch) {
       const v = patch[f];
       if (v === '' || v === null || v === undefined) delete cur[f];
@@ -171,6 +171,7 @@ export function getEffective(key) {
     reply: typeof o.reply === 'boolean' ? o.reply : chat.botReply !== false,
     keyword: typeof o.keyword === 'string' ? o.keyword : (chat.keyword || ''),
     voice: typeof o.voice === 'boolean' ? o.voice : chat.voice !== false,
+    tieba: o.tieba === true,
     extraPrompt: typeof o.extraPrompt === 'string' ? o.extraPrompt : (chat.extraPrompt || ''),
     notice: {
       enabled: typeof on.enabled === 'boolean' ? on.enabled : gn.enabled !== false,
