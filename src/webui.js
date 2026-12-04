@@ -561,6 +561,76 @@ function clientIp(req) {
   return req.socket.remoteAddress || '';
 }
 
+// ---------- 扫描器防护：路径黑名单 + 按 IP 限速 ----------
+// 只做拒绝和限流，不返回任何“反击”载荷。
+const WEBUI_SCAN_PREFIXES = [
+  '/wp-admin', '/wp-login', '/wp-content', '/wordpress', '/xmlrpc.php',
+  '/phpmyadmin', '/pma', '/adminer', '/actuator', '/vendor',
+  '/server-status', '/cgi-bin', '/solr', '/jenkins', '/manager/html',
+  '/hnap1', '/gponform', '/boaform', '/druid', '/nacos', '/owa',
+  '/autodiscover', '/ecp', '/remote/login', '/setup.cgi', '/config.php',
+];
+const webuiHits = new Map(); // ip → { at, n, warnedAt }
+
+/** 常见的扫描器/后门探测路径；所有点文件（/.env、/.git 等）直接算扫描 */
+function isScannerPath(pathname) {
+  let p = String(pathname || '');
+  try { p = decodeURIComponent(p); } catch { /* 解码失败就按原样判断 */ }
+  p = p.toLowerCase();
+  if (p === '/.well-known' || p.startsWith('/.well-known/')) return false; // ACME 验证要放行
+  if (p.startsWith('/.')) return true;
+  return WEBUI_SCAN_PREFIXES.some((x) => p === x || p.startsWith(x + '/'));
+}
+
+/**
+ * 请求入口的统一防护：命中扫描路径返回 403，超出频率返回 429。
+ * 未登录 60 次/分钟；已登录 600 次/分钟（热力图/网页 QQ 的轮询不能误伤）。
+ * @returns {boolean} true 表示已经响应，调用方不要再走 route
+ */
+function webuiGuard(req, res, url) {
+  const ip = clientIp(req) || 'unknown';
+  const pathname = url ? url.pathname : '/';
+
+  if (isScannerPath(pathname)) {
+    const now = Date.now();
+    const rec = webuiHits.get(ip) || { at: now, n: 0 };
+    if (!rec.warnedAt || now - rec.warnedAt > 60000) {
+      rec.warnedAt = now;
+      logger.warn(`[面板] 扫描器拦截 ${ip} ${pathname}`);
+    }
+    webuiHits.set(ip, rec);
+    sendJSON(res, 403, { error: 'forbidden' });
+    return true;
+  }
+
+  // 探活接口不限速：更新看门狗和监控都靠它，误伤会导致回滚
+  if (pathname === '/health') return false;
+
+  const limit = sessionOf(req) ? 600 : 60;
+  const now = Date.now();
+  let rec = webuiHits.get(ip);
+  if (!rec || now - rec.at >= 60000) {
+    rec = { at: now, n: 0 };
+    webuiHits.set(ip, rec);
+  }
+  rec.n += 1;
+  if (rec.n > limit) {
+    if (!rec.warnedAt || now - rec.warnedAt > 60000) {
+      rec.warnedAt = now;
+      logger.warn(`[面板] 限速 ${ip} ${pathname}（${limit} 次/分钟）`);
+    }
+    res.setHeader('Retry-After', '60');
+    sendJSON(res, 429, { error: 'too many requests' });
+    return true;
+  }
+
+  // 顺手清理过期记录，避免 Map 无限增长
+  if (webuiHits.size > 5000) {
+    for (const [k, v] of webuiHits) if (now - v.at > 120000) webuiHits.delete(k);
+  }
+  return false;
+}
+
 /** 固定时间比较，避免用长度/前缀逐步试出密码 */
 function safeEq(a, b) {
   const A = Buffer.from(String(a));
@@ -3308,6 +3378,7 @@ export async function startWebUI() {
 
   const handler = (req, res) => {
     const url = new URL(req.url, `${scheme}://localhost`);
+    if (webuiGuard(req, res, url)) return;
     route(req, res, url).catch((e) => sendJSON(res, 500, { error: e.message }));
   };
 
