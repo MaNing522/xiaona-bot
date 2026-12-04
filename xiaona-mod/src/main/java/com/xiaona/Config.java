@@ -32,6 +32,8 @@ public class Config {
     public static class Carpet {
         public boolean limitFakePlayers = true;
         public int maxFakePlayersPerPlayer = 5;   // 1~64
+        /** 非 OP 召唤假人时，是否把召唤者名字加到假人名字前缀（steve_bot） */
+        public boolean prefixFakePlayerWithOwner = true;
     }
 
     /**
