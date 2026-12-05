@@ -90,12 +90,23 @@ public final class MotdListener implements Listener {
     }
 
     private void loadIcon(Plugin plugin) {
-        Path p = dir.resolve("icons").resolve("icon.png");
-        if (!Files.isRegularFile(p)) return;
-        try {
-            icon = plugin.getServer().loadServerIcon(p.toFile());
-        } catch (Throwable t) {
-            BotState.log("[MOTD] 图标加载失败（需要 64x64 PNG）：" + msg(t));
+        Path root = plugin.getServer().getWorldContainer().toPath();
+        // 旧服把 icon.png 放在服务器根目录；也兼容 Paradigm 自己的 config/paradigm 下
+        Path[] candidates = {
+                root.resolve("icon.png"),
+                root.resolve("server-icon.png"),
+                dir.resolve("icon.png"),
+                dir.resolve("icons").resolve("icon.png")
+        };
+        for (Path p : candidates) {
+            if (!Files.isRegularFile(p)) continue;
+            try {
+                icon = plugin.getServer().loadServerIcon(p.toFile());
+                BotState.log("[MOTD] 已加载服务器图标：" + p);
+                return;
+            } catch (Throwable t) {
+                BotState.log("[MOTD] 图标 " + p + " 加载失败（需要 64x64 PNG）：" + msg(t));
+            }
         }
     }
 
