@@ -319,7 +319,12 @@ public class BridgeServer {
         m.put("privateCommand", bcfg.privateCommand);
         m.put("chatPrefix", bcfg.chatPrefix);
         m.put("commandsEnabled", bcfg.commandsEnabled);
-        m.put("ban", Map.of("provider", ParadigmStore.provider()));
+        m.put("ban", Map.of("provider", "vanilla"));
+        Map<String, Object> wl = new LinkedHashMap<>();
+        wl.put("enabled", whitelistGate != null && whitelistGate.enabled());
+        wl.put("count", whitelistGate == null ? 0 : whitelistGate.size());
+        wl.put("full", whitelistGate != null && whitelistGate.full());
+        m.put("whitelist", wl);
         m.put("plan", planAvail.status());
         m.put("localPort", boundPort());
         sendJson(ex, 200, m);
@@ -397,6 +402,7 @@ public class BridgeServer {
         if (o.has("players") && o.get("players").isJsonArray()) {
             List<String> names = strList(o, "players", 1000);
             whitelistGate.setAll(names);
+            BotState.log("[白名单] 机器人推送整张绑定名单：" + names.size() + " 个");
             m.put("ok", true);
             m.put("players", names.size());
         } else {
@@ -522,11 +528,6 @@ public class BridgeServer {
 
         if (!allowCommandRate()) { sendJson(ex, 429, Map.of("ok", false, "error", "超过每分钟命令上限")); return; }
 
-        if (ParadigmStore.available()) {
-            handleParadigmBan(ex, names, ids, banned, reason);
-            return;
-        }
-
         if (!banned && !ids.isEmpty()) {
             sendJson(ex, 200, Map.of("ok", false, "provider", "vanilla",
                     "error", "当前封禁来源（vanilla）不支持按惩罚ID撤销，请按玩家名解封"));
@@ -569,74 +570,9 @@ public class BridgeServer {
         sendJson(ex, 200, m);
     }
 
-    /** Paradigm 兼容层的封禁/解封：直接写它的 sqlite 库。 */
-    private void handleParadigmBan(HttpExchange ex, List<String> names, List<String> ids,
-                                   boolean banned, String reason) throws IOException {
-        List<String> done = new ArrayList<>();
-        List<String> failed = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-        if (banned) {
-            for (String name : names) {
-                try {
-                    ParadigmStore.ban(name, reason, 0L);
-                    done.add(name);
-                } catch (Exception e) {
-                    failed.add(name);
-                    errors.add(name + ": " + e.getMessage());
-                }
-            }
-        } else if (!ids.isEmpty()) {
-            for (String id : ids) {
-                try {
-                    if (ParadigmStore.revokeById(id, reason)) done.add(id);
-                    else failed.add(id);
-                } catch (Exception e) {
-                    failed.add(id);
-                    errors.add(id + ": " + e.getMessage());
-                }
-            }
-        } else {
-            for (String name : names) {
-                try {
-                    if (!ParadigmStore.revokeByName(name, reason).isEmpty()) done.add(name);
-                    else failed.add(name);
-                } catch (Exception e) {
-                    failed.add(name);
-                    errors.add(name + ": " + e.getMessage());
-                }
-            }
-        }
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("ok", true);
-        m.put("provider", "paradigm");
-        m.put("banned", banned);
-        m.put("done", done);
-        m.put("failed", failed);
-        if (!errors.isEmpty()) m.put("errors", errors);
-        sendJson(ex, 200, m);
-    }
-
     @SuppressWarnings({"rawtypes", "unchecked"})
     private void handleBans(HttpExchange ex, String body) throws IOException {
         if (!toggles.enabled) { sendJson(ex, 403, Map.of("ok", false, "error", "整机已关闭")); return; }
-        if (ParadigmStore.available()) {
-            try {
-                List<Map<String, Object>> list = ParadigmStore.listHistory(200);
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("ok", true);
-                m.put("provider", "paradigm");
-                m.put("bans", list);
-                sendJson(ex, 200, m);
-            } catch (Throwable t) {
-                BotState.error("[桥] 读取 Paradigm 封禁名单失败：" + t.getMessage());
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("ok", false);
-                m.put("provider", "paradigm");
-                m.put("error", "读取 Paradigm 封禁名单失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
-                sendJson(ex, 200, m);
-            }
-            return;
-        }
         try {
             BanList banList = Bukkit.getBanList(BanList.Type.NAME);
             List<Map<String, Object>> list = new ArrayList<>();
