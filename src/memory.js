@@ -322,13 +322,15 @@ export function searchMemory(key, kw) {
 
 /**
  * 生成注入 AI 的上下文片段（无内容返回空串）。
+ * 每轮都会带上这个人的「最近对话」——不指望模型自己想起来调 read_history，
+ * 否则用户一句"刚才那个呢"就会断片。
  * @param {string} key 人的记忆键（u:QQ号 / n:玩家名）
  * @param {number} [limit] 本次注入的历史消息条数（默认取 contextRecent，来自 config.json 的 ai.contextMessages）
  */
 /** 「最近对话」的抬头说明（几个入口共用一份，别各写各的） */
 const HISTORY_TAIL = '（按人记录，方括号里是当时所在的群 / 私聊；每条开头的名字就是说话的人，不是每句都在跟你说话）\n';
 
-export function memoryContext(key, limit, { withHistory = true } = {}) {
+export function memoryContext(key, limit) {
   const k = String(key);
   const n = Number(limit);
   const take = Number.isFinite(n) && n > 0 ? Math.round(n) : CFG.contextRecent;
@@ -337,14 +339,12 @@ export function memoryContext(key, limit, { withHistory = true } = {}) {
     .prepare('SELECT text FROM summary WHERE conv_key = ? ORDER BY id DESC LIMIT 3')
     .all(k)
     .reverse();
-  const last = withHistory
-    ? db
-      .prepare(
-        'SELECT role, content, name, qq, is_bot, scene FROM messages WHERE conv_key = ? ORDER BY id DESC LIMIT ?',
-      )
-      .all(k, Math.max(1, take))
-      .reverse()
-    : [];
+  const last = db
+    .prepare(
+      'SELECT role, content, name, qq, is_bot, scene FROM messages WHERE conv_key = ? ORDER BY id DESC LIMIT ?',
+    )
+    .all(k, Math.max(1, take))
+    .reverse();
 
   if (!lt.length && !sum.length && !last.length) return '';
 
