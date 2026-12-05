@@ -59,7 +59,7 @@ public class EventListeners implements Listener {
         if (!pushEnabled()) return;
         try {
             Player p = event.getPlayer();
-            String text = plain(event.deathMessage());
+            String text = ZhText.render(event.deathMessage());
             if (!text.isBlank()) plugin.events().death(p.getName(), text);
         } catch (Exception ignored) {}
     }
@@ -68,7 +68,7 @@ public class EventListeners implements Listener {
     public void onAdvancement(PlayerAdvancementDoneEvent event) {
         if (!pushEnabled()) return;
         try {
-            String text = plain(event.message());
+            String text = ZhText.render(event.message());
             if (!text.isBlank()) plugin.events().advancement(event.getPlayer().getName(), text);
         } catch (Exception ignored) {}
     }

@@ -50,6 +50,10 @@ public class XiaonaPlugin extends JavaPlugin {
             toggles = new RuntimeToggles(config);
             events = new McEvents(this, config.bridge.queueSize);
             events.setTagColor(config.bridge.prefixColor);
+            int zh = ZhText.size();
+            BotState.log(zh > 0
+                    ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"
+                    : "⚠️ 中文语言表未加载：死亡消息与成就播报将保持英文。");
 
             boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
             bindBoard = whitelistMode ? null : new BindBoard(this, config.board);
