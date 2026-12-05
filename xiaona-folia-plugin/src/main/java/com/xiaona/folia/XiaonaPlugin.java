@@ -48,6 +48,7 @@ public class XiaonaPlugin extends JavaPlugin {
                 return;
             }
             toggles = new RuntimeToggles(config);
+            ParadigmStore.available();
             events = new McEvents(this, config.bridge.queueSize);
             events.setTagColor(config.bridge.prefixColor);
             int zh = ZhText.size();

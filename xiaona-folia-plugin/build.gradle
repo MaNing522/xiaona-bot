@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.xiaona'
-version = '3.0.0'
+version = '3.1.0'
 
 repositories {
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
@@ -12,6 +12,8 @@ repositories {
 
 dependencies {
     compileOnly 'dev.folia:folia-api:1.21.11-R0.1-SNAPSHOT'
+    // Paradigm 兼容层要直接读写它的 sqlite 库
+    implementation 'org.xerial:sqlite-jdbc:3.46.1.3'
 }
 
 java {
@@ -31,4 +33,7 @@ tasks.withType(ProcessResources).configureEach {
 jar {
     archiveBaseName = 'xiaona-folia'
     archiveVersion = project.version
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
 }
