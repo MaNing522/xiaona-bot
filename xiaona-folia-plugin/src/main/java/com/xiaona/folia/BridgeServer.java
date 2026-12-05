@@ -69,8 +69,8 @@ public class BridgeServer {
             .connectTimeout(Duration.ofSeconds(3))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
-    private static final java.util.regex.Pattern PLAN_SERVER_NAME =
-            java.util.regex.Pattern.compile("^\\s*ServerName:\\s*(.+?)\\s*$");
+    private static final java.util.regex.Pattern PLAN_SERVER_UUID =
+            java.util.regex.Pattern.compile("^\\s*UUID:\\s*\"?([0-9a-fA-F-]{36})\"?\\s*$");
 
     private final Plugin plugin;
     private final String version;
@@ -583,14 +583,11 @@ public class BridgeServer {
         }
 
         String base = pcfg.url + "/v1/player?player=" + URLEncoder.encode(name, StandardCharsets.UTF_8);
-        String srv = planServerName();
+        // server 参数只认服务器 UUID（不是 Plan 的显示名，传显示名会让 Plan 5.9 直接 500）
+        String srv = planServerId();
         List<String> urls = new ArrayList<>();
-        if (!srv.isBlank()) {
-            urls.add(base + "&server=" + URLEncoder.encode(srv, StandardCharsets.UTF_8));
-            urls.add(base);
-        } else {
-            urls.add(base);
-        }
+        if (!srv.isBlank()) urls.add(base + "&server=" + URLEncoder.encode(srv, StandardCharsets.UTF_8));
+        urls.add(base);   // 始终保留不带 server 的地址做兜底
 
         String lastErr = "";
         for (String url : urls) {
@@ -621,13 +618,10 @@ public class BridgeServer {
                         + "请在 Plan 里放开 API 访问，或在 config.json 填 plan.user / plan.password"));
                 return;
             }
-            if (code == 400 || code == 404) {
+            if (code != 200) {
+                // 400/404/500 都先记为错误并尝试下一个地址（通常是去掉 server 的兜底）
                 lastErr = "Plan 返回 HTTP " + code + " " + head(t.trim(), 120);
                 continue;
-            }
-            if (code != 200) {
-                sendJson(ex, 200, Map.of("ok", false, "error", "Plan 返回 HTTP " + code + " " + head(t.trim(), 120)));
-                return;
             }
             if (t.isBlank()) {
                 sendJson(ex, 200, Map.of("ok", false, "error", "Plan 返回了空内容"));
@@ -782,30 +776,25 @@ public class BridgeServer {
         }
     }
 
-    private String planServerName() {
+    /** server 参数：优先 config 的 plan.server，否则读 Plan 的 ServerInfoFile.yml 里的服务器 UUID */
+    private String planServerId() {
         if (pcfg.server != null && !pcfg.server.isBlank()) return pcfg.server.trim();
         try {
             Path root = plugin.getServer().getWorldContainer().toPath();
-            Path f = root.resolve("plugins").resolve("Plan").resolve("config.yml");
+            Path f = root.resolve("plugins").resolve("Plan").resolve("ServerInfoFile.yml");
             if (Files.isRegularFile(f)) {
-                String s = serverNameFrom(Files.readString(f, StandardCharsets.UTF_8));
+                String s = serverUuidFrom(Files.readString(f, StandardCharsets.UTF_8));
                 if (!s.isBlank()) return s;
             }
         } catch (Exception ignored) {}
         return "";
     }
 
-    static String serverNameFrom(String yaml) {
+    static String serverUuidFrom(String yaml) {
         if (yaml == null) return "";
         for (String line : yaml.split("\r?\n")) {
-            java.util.regex.Matcher m = PLAN_SERVER_NAME.matcher(line);
-            if (m.find()) {
-                String v = m.group(1).trim();
-                if (v.length() >= 2 && (v.startsWith("\"") && v.endsWith("\"") || v.startsWith("'") && v.endsWith("'"))) {
-                    v = v.substring(1, v.length() - 1).trim();
-                }
-                return v;
-            }
+            java.util.regex.Matcher m = PLAN_SERVER_UUID.matcher(line);
+            if (m.find()) return m.group(1).trim();
         }
         return "";
     }
