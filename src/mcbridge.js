@@ -537,6 +537,16 @@ export async function getPlayerPositions(since = 0) {
     };
 }
 
+/**
+ * 某玩家在 HuskHomes 里的家（需要服务端装 HuskHomes，桥插件支持 /bridge/homes）。
+ * @returns {Promise<Array<{name:string,world:string,x:number,y:number,z:number}>>}
+ */
+export async function getHomes(name) {
+    const r = await api('/bridge/homes?name=' + encodeURIComponent(String(name)));
+    if (!r || r.ok === false) throw new Error((r && r.error) || '查询家失败');
+    return Array.isArray(r.homes) ? r.homes : [];
+}
+
 export function isMcConnected() { return connected; }
 
 // ---------- 事件流 ----------

@@ -156,6 +156,7 @@ public class BridgeServer {
         hs.createContext("/bridge/send", ex -> route(ex, this::handleSend));
         hs.createContext("/bridge/players", ex -> route(ex, this::handlePlayers));
         hs.createContext("/bridge/positions", ex -> route(ex, this::handlePositions));
+        hs.createContext("/bridge/homes", ex -> route(ex, this::handleHomes));
         hs.createContext("/bridge/player", ex -> route(ex, this::handlePlanPlayer));
         hs.createContext("/bridge/bindcheck", ex -> route(ex, this::handleBindCheck));
         hs.createContext("/bridge/whitelist", ex -> route(ex, this::handleWhitelist));
@@ -555,6 +556,52 @@ public class BridgeServer {
             sendJson(ex, 400, Map.of("ok", false, "error", "未知 target: " + target));
             return;
         }
+        sendJson(ex, 200, m);
+    }
+
+    // ---------- HuskHomes ----------
+    /** GET /bridge/homes?name=玩家 —— 列出该玩家在 HuskHomes 里的家（名字+维度+坐标） */
+    private void handleHomes(HttpExchange ex, String body) throws IOException {
+        String name = "";
+        String q = ex.getRequestURI().getRawQuery();
+        if (q != null) {
+            for (String kv : q.split("&")) {
+                if (kv.startsWith("name=")) {
+                    try {
+                        name = java.net.URLDecoder.decode(kv.substring(5), StandardCharsets.UTF_8);
+                    } catch (Exception e) {
+                        name = kv.substring(5);
+                    }
+                    break;
+                }
+            }
+        }
+        if (name.isBlank() && body != null && !body.isBlank()) {
+            try {
+                JsonObject o = JsonParser.parseString(body).getAsJsonObject();
+                name = opt(o, "name");
+            } catch (Exception ignored) {
+            }
+        }
+        name = name.trim();
+        if (!PlayerNames.valid(name)) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "玩家名不合法（应为 1-16 位中英文、数字或下划线）"));
+            return;
+        }
+        Plugin hh = Bukkit.getPluginManager().getPlugin("HuskHomes");
+        if (hh == null || !hh.isEnabled()) {
+            sendJson(ex, 200, Map.of("ok", false, "error", "服务器未安装 HuskHomes，无法查询家"));
+            return;
+        }
+        if (!HuskHomesHook.init(hh.getClass().getClassLoader())) {
+            sendJson(ex, 200, Map.of("ok", false, "error", "HuskHomes API 不可用（版本不兼容？）"));
+            return;
+        }
+        List<Map<String, Object>> homes = HuskHomesHook.homesOf(name, 4000);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("player", name);
+        m.put("homes", homes);
         sendJson(ex, 200, m);
     }
 
