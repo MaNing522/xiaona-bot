@@ -1,0 +1,206 @@
+package com.xiaona.folia;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
+import org.bukkit.plugin.Plugin;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 白名单模式的判定闸门（config.json 的 whitelist.enabled=true 时生效）。
+ *
+ * 谁绑定了游戏ID只有机器人本机知道。服务端顺着 SSE 事件流推 {@code whitelist_query}（带请求 id），
+ * 机器人收到后用 HTTP POST 回 {@code /bridge/whitelist_response}；先查缓存，未命中才实时询问。
+ *
+ * 判定挂在 {@link AsyncPlayerPreLoginEvent}：服务器原版白名单给出 KICK_WHITELIST 时接管，
+ * 在绑定名单里则 allow() 并补进白名单，否则用 kickMessage 踢出。
+ */
+public class WhitelistGate {
+    private static final long QUERY_TIMEOUT_MS = 3000L;
+
+    private final Plugin plugin;
+    private final Config.Whitelist cfg;
+    private final Set<String> bound = ConcurrentHashMap.newKeySet();
+    private final Set<String> managed = ConcurrentHashMap.newKeySet();
+    private final Map<String, CompletableFuture<Boolean>> pending = new ConcurrentHashMap<>();
+    private volatile McEvents events;
+
+    public WhitelistGate(Plugin plugin, Config.Whitelist cfg) {
+        this.plugin = plugin;
+        this.cfg = cfg;
+    }
+
+    public void setEvents(McEvents e) { this.events = e; }
+
+    public boolean enabled() { return cfg != null && cfg.enabled; }
+
+    public int size() { return bound.size(); }
+
+    /** 服务器启动：白名单模式开 → 打开原版白名单，并把已缓存的绑定名单热加载进去 */
+    public void onServerStarted() {
+        if (!enabled()) return;
+        try {
+            if (!Bukkit.hasWhitelist()) {
+                Bukkit.setWhitelist(true);
+                BotState.log("🔐 白名单模式已开启：已启用服务器白名单，未在 QQ 绑定名单里的玩家将无法进服。");
+            }
+        } catch (Exception e) {
+            BotState.error("[白名单] 启用服务器白名单失败: " + e.getMessage());
+            return;
+        }
+        syncLive();
+    }
+
+    /** 单个玩家的绑定状态变化：先更新缓存，再在区域线程同步原版白名单 */
+    public void setBound(String player, boolean isBound) {
+        if (player == null || player.isBlank()) return;
+        String key = key(player);
+        if (isBound) bound.add(key);
+        else bound.remove(key);
+        if (!enabled()) return;
+        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            try {
+                if (isBound) grantByName(player);
+                else revokeByName(player);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    /** 整张绑定名单：权威整表同步，补上绑定的、收回已解绑的 */
+    public void setAll(List<String> names) {
+        Set<String> next = new HashSet<>();
+        if (names != null) {
+            for (String n : names) if (n != null && !n.isBlank()) next.add(key(n));
+        }
+        bound.clear();
+        bound.addAll(next);
+        if (enabled()) syncLive();
+    }
+
+    private void syncLive() {
+        Set<String> snapshot = new HashSet<>(bound);
+        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            try {
+                for (String name : snapshot) grantByName(name);
+                List<String> toRevoke = new ArrayList<>(managed);
+                for (String name : toRevoke) {
+                    if (!snapshot.contains(key(name))) revokeByName(name);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    /** 玩家预登录：接管原版白名单的 KICK_WHITELIST */
+    public void handlePreLogin(AsyncPlayerPreLoginEvent event) {
+        if (!enabled()) return;
+        try {
+            AsyncPlayerPreLoginEvent.Result result = event.getLoginResult();
+            if (result == AsyncPlayerPreLoginEvent.Result.ALLOWED) return;
+            if (result != AsyncPlayerPreLoginEvent.Result.KICK_WHITELIST) return;
+
+            String name = event.getName();
+            if (name == null || name.isBlank()) return;
+            String key = key(name);
+            boolean isBound = bound.contains(key);
+            if (!isBound) {
+                Boolean live = queryBot(name);
+                if (live != null) {
+                    isBound = live;
+                    if (live) bound.add(key);
+                    else bound.remove(key);
+                }
+            }
+            if (isBound) {
+                event.allow();
+                grantAsync(name);
+            } else {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_WHITELIST, kickText());
+            }
+        } catch (Exception e) {
+            BotState.error("[白名单] 预登录判定异常: " + e.getMessage());
+        }
+    }
+
+    private void grantAsync(String name) {
+        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            try { grantByName(name); } catch (Exception ignored) {}
+        });
+    }
+
+    /** 机器人对实时询问的回答；顺手把缓存校正成最新 */
+    public void answer(String reqId, String player, boolean isBound) {
+        if (player != null && !player.isBlank()) {
+            String key = key(player);
+            if (isBound) bound.add(key);
+            else bound.remove(key);
+        }
+        if (reqId == null) return;
+        CompletableFuture<Boolean> f = pending.remove(reqId);
+        if (f != null) f.complete(isBound);
+    }
+
+    private Boolean queryBot(String name) {
+        McEvents ev = events;
+        if (ev == null || ev.streamClients() <= 0) return null;
+        String reqId = UUID.randomUUID().toString().replace("-", "");
+        CompletableFuture<Boolean> f = new CompletableFuture<>();
+        pending.put(reqId, f);
+        try {
+            ev.whitelistQuery(name, reqId);
+            return f.get(QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            BotState.log("🔐 向 QQ 侧询问 " + name + " 的绑定状态超时，按缓存判定。");
+            return null;
+        } finally {
+            pending.remove(reqId);
+        }
+    }
+
+    private Component kickText() {
+        String tmpl = cfg == null || cfg.kickMessage == null ? "你还未绑定游戏ID" : cfg.kickMessage;
+        String g = cfg == null || cfg.group == null ? "" : cfg.group;
+        return Component.text(tmpl.replace("{group}", g), NamedTextColor.YELLOW);
+    }
+
+    private void grantByName(String name) {
+        if (name == null || name.isBlank()) return;
+        try {
+            OfflinePlayer op = Bukkit.getOfflinePlayer(name);
+            if (!op.isWhitelisted()) {
+                op.setWhitelisted(true);
+                managed.add(key(name));
+                BotState.log("🔐 已把 " + name + " 加入服务器白名单（QQ 已绑定）");
+            } else {
+                managed.add(key(name));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void revokeByName(String name) {
+        if (name == null || name.isBlank()) return;
+        managed.remove(key(name));
+        try {
+            OfflinePlayer op = Bukkit.getOfflinePlayer(name);
+            if (op.isWhitelisted()) {
+                op.setWhitelisted(false);
+                BotState.log("🔐 已把 " + name + " 移出服务器白名单（QQ 已解绑）");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String key(String n) {
+        return n == null ? "" : n.toLowerCase(Locale.ROOT);
+    }
+}

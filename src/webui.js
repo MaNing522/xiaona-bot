@@ -17,7 +17,7 @@ import { renderCaptcha } from './captcha.js';
 import { bot, logs, takeover, pushTakeoverMsg, getSendMsg, setTakeoverMode } from './state.js';
 import { logger } from './logger.js';
 import { isAiEnabled, balanceEndpoint, getProviderInfo } from './aiService.js';
-import { isMcConnected, getGameBans, banPlayers, banEachPlayer, unbanEachPlayer, revokePunishments, getBridgeTarget, isMcConfigured, getPlayerPositions, getPlayers } from './mcbridge.js';
+import { isMcConnected, getGameBans, banPlayers, banEachPlayer, unbanEachPlayer, revokePunishments, getBridgeTarget, isMcConfigured, getPlayerPositions, getHomes, getPlayers } from './mcbridge.js';
 import { listProviders, getActiveId, saveProvider, deleteProvider, setActive } from './aiProviders.js';
 import { isSearchEnabled, searchSettings } from './search.js';
 import * as chatCfg from './chatSettings.js';
@@ -561,6 +561,76 @@ function clientIp(req) {
   return req.socket.remoteAddress || '';
 }
 
+// ---------- 扫描器防护：路径黑名单 + 按 IP 限速 ----------
+// 只做拒绝和限流，不返回任何“反击”载荷。
+const WEBUI_SCAN_PREFIXES = [
+  '/wp-admin', '/wp-login', '/wp-content', '/wordpress', '/xmlrpc.php',
+  '/phpmyadmin', '/pma', '/adminer', '/actuator', '/vendor',
+  '/server-status', '/cgi-bin', '/solr', '/jenkins', '/manager/html',
+  '/hnap1', '/gponform', '/boaform', '/druid', '/nacos', '/owa',
+  '/autodiscover', '/ecp', '/remote/login', '/setup.cgi', '/config.php',
+];
+const webuiHits = new Map(); // ip → { at, n, warnedAt }
+
+/** 常见的扫描器/后门探测路径；所有点文件（/.env、/.git 等）直接算扫描 */
+function isScannerPath(pathname) {
+  let p = String(pathname || '');
+  try { p = decodeURIComponent(p); } catch { /* 解码失败就按原样判断 */ }
+  p = p.toLowerCase();
+  if (p === '/.well-known' || p.startsWith('/.well-known/')) return false; // ACME 验证要放行
+  if (p.startsWith('/.')) return true;
+  return WEBUI_SCAN_PREFIXES.some((x) => p === x || p.startsWith(x + '/'));
+}
+
+/**
+ * 请求入口的统一防护：命中扫描路径返回 403，超出频率返回 429。
+ * 未登录 60 次/分钟；已登录 600 次/分钟（热力图/网页 QQ 的轮询不能误伤）。
+ * @returns {boolean} true 表示已经响应，调用方不要再走 route
+ */
+function webuiGuard(req, res, url) {
+  const ip = clientIp(req) || 'unknown';
+  const pathname = url ? url.pathname : '/';
+
+  if (isScannerPath(pathname)) {
+    const now = Date.now();
+    const rec = webuiHits.get(ip) || { at: now, n: 0 };
+    if (!rec.warnedAt || now - rec.warnedAt > 60000) {
+      rec.warnedAt = now;
+      logger.warn(`[面板] 扫描器拦截 ${ip} ${pathname}`);
+    }
+    webuiHits.set(ip, rec);
+    sendJSON(res, 403, { error: 'forbidden' });
+    return true;
+  }
+
+  // 探活接口不限速：更新看门狗和监控都靠它，误伤会导致回滚
+  if (pathname === '/health') return false;
+
+  const limit = sessionOf(req) ? 600 : 60;
+  const now = Date.now();
+  let rec = webuiHits.get(ip);
+  if (!rec || now - rec.at >= 60000) {
+    rec = { at: now, n: 0 };
+    webuiHits.set(ip, rec);
+  }
+  rec.n += 1;
+  if (rec.n > limit) {
+    if (!rec.warnedAt || now - rec.warnedAt > 60000) {
+      rec.warnedAt = now;
+      logger.warn(`[面板] 限速 ${ip} ${pathname}（${limit} 次/分钟）`);
+    }
+    res.setHeader('Retry-After', '60');
+    sendJSON(res, 429, { error: 'too many requests' });
+    return true;
+  }
+
+  // 顺手清理过期记录，避免 Map 无限增长
+  if (webuiHits.size > 5000) {
+    for (const [k, v] of webuiHits) if (now - v.at > 120000) webuiHits.delete(k);
+  }
+  return false;
+}
+
 /** 固定时间比较，避免用长度/前缀逐步试出密码 */
 function safeEq(a, b) {
   const A = Buffer.from(String(a));
@@ -963,6 +1033,12 @@ ${XN_CONFIRM_CSS}
 </div>
 
 <div class="card">
+  <h2>我的家</h2>
+  <div class="hint">来自 HuskHomes，只显示你自己绑定游戏ID 的家；坐标可直接复制。</div>
+  <div class="list" id="homes"><span class="hint">加载中…</span></div>
+</div>
+
+<div class="card">
   <h2>我的位置热力图</h2>
   <div class="hint">只显示你绑定游戏ID 走过的区块（颜色深浅=走过次数），别的玩家看不到你的，你也看不到别人的。</div>
   <div class="row" style="margin-top:12px">
@@ -1021,6 +1097,31 @@ function load(){
     });
     $('oldWrap').style.display=(j.hasPassword && !j.viaCode)?'block':'none';
     $('pwdHint').textContent=j.hasPassword?(j.viaCode?'本次是验证码登录，可直接设置新密码。':'支持中文密码；忘记密码就用验证码登录后重设。'):'还没设置密码，设置后就能用 QQ 号+密码登录（支持中文）。';
+  });
+  loadHomes();
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function copyText(t){
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t);return}
+  var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy')}catch(e){}
+  document.body.removeChild(ta);
+}
+function loadHomes(){
+  get('/api/me/homes',function(st,j){
+    var box=$('homes');if(!box)return;
+    var hs=(j&&j.homes)||[];
+    if(!hs.length){box.innerHTML='<span class="hint">还没有设置家，游戏里用 /sethome 设置。</span>';return}
+    box.innerHTML=hs.map(function(h){
+      if(h.error)return '<div class="item"><b>'+esc(h.gameId)+'</b><span class="hint">'+esc(h.error)+'</span></div>';
+      var dim=h.world==='minecraft:the_nether'?'下界':(h.world==='minecraft:the_end'?'末地':'主世界');
+      var coord=h.x+', '+h.y+', '+h.z;
+      return '<div class="item"><b>'+esc(h.name)+'</b><span class="hint">'+dim+' · '+coord+'</span>'+
+        '<button class="ghost" data-c="'+esc(coord)+'" style="min-height:32px;padding:0 10px;font-size:12px">复制坐标</button></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('button[data-c]'),function(b){
+      b.onclick=function(){copyText(b.getAttribute('data-c'));b.textContent='已复制';setTimeout(function(){b.textContent='复制坐标'},1200)};
+    });
   });
 }
 $('start').onclick=function(){
@@ -2728,6 +2829,18 @@ async function route(req, res, url) {
       hasPassword: hasPassword(sess.qq), bindings: ids,
     });
   }
+  // 我的家：只查当前 QQ 名下绑定的游戏ID（HuskHomes）
+  if (url.pathname === '/api/me/homes' && req.method === 'GET') {
+    const homes = [];
+    for (const id of getGameIdsOf(sess.qq)) {
+      try {
+        for (const h of await getHomes(id)) homes.push({ gameId: id, ...h });
+      } catch (e) {
+        homes.push({ gameId: id, error: String((e && e.message) || e) });
+      }
+    }
+    return sendJSON(res, 200, { ok: true, homes });
+  }
   if (url.pathname === '/api/me/unbind' && req.method === 'POST') {
     const b = await readBody(req);
     const gameId = String(b.gameId || '').trim();
@@ -3308,6 +3421,7 @@ export async function startWebUI() {
 
   const handler = (req, res) => {
     const url = new URL(req.url, `${scheme}://localhost`);
+    if (webuiGuard(req, res, url)) return;
     route(req, res, url).catch((e) => sendJSON(res, 500, { error: e.message }));
   };
 

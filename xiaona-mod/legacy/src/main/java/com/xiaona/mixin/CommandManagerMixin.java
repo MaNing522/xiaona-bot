@@ -19,12 +19,7 @@ public class CommandManagerMixin {
     @Inject(method = "executeWithPrefix", at = @At("HEAD"), cancellable = true)
     private void xiaona$fakePlayerLimit(ServerCommandSource source, String command, CallbackInfo ci) {
         try {
-            if (FakePlayerLimit.blocked(source.getServer(), source, command)) {
-                ci.cancel();
-                return;
-            }
-            // 需要加召唤者前缀 / 用短名操作自己的假人时，取消原命令并从同一个 source 重新执行
-            if (FakePlayerLimit.rewriteAndRun(source.getServer(), source, command)) ci.cancel();
+            if (FakePlayerLimit.blocked(source.getServer(), source, command)) ci.cancel();
         } catch (Throwable ignored) {
         }
     }
