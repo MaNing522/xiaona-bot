@@ -47,3 +47,7 @@ _tk_repro.mjs
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- Folia 插件构建产物 ----------
+xiaona-folia-plugin/build/
+xiaona-folia-plugin/.gradle/
