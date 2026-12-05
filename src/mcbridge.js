@@ -547,6 +547,35 @@ export async function getHomes(name) {
     return Array.isArray(r.homes) ? r.homes : [];
 }
 
+/** PluxLogin 账号状态（是否注册、绑定的 QQ / 邮箱 / 2FA） */
+export async function pluxAccount(name) {
+    return api('/bridge/plux/account?name=' + encodeURIComponent(String(name)));
+}
+
+/** 设置/修改游戏登录密码；失败抛错（错误文案来自桥） */
+export async function pluxSetPassword(name, oldPassword, newPassword, allowRegister = false) {
+    const r = await api('/bridge/plux/password', {
+        method: 'POST',
+        body: JSON.stringify({ name, oldPassword, newPassword, allowRegister: !!allowRegister }),
+    });
+    if (!r || r.ok === false) throw new Error((r && r.error) || '改密码失败');
+    return r;
+}
+
+/** 把 QQ 绑定写进 PluxLogin（qq 为空 = 解绑） */
+export async function pluxSetQQ(name, qq) {
+    return api('/bridge/plux/qq', { method: 'POST', body: JSON.stringify({ name, qq: qq || '' }) });
+}
+
+/** 通过 PluxLogin REST API 导入 AuthMe（一次性，插件已自动执行） */
+export async function pluxImportAuthme() {
+    return api('/bridge/plux/import-authme', { method: 'POST', body: JSON.stringify({}) });
+}
+
+let onBridgeReady = null;
+/** 桥握手完成后的回调（index.js 用它把现有 QQ 绑定全量同步给 PluxLogin） */
+export function setOnBridgeReady(cb) { onBridgeReady = cb; }
+
 export function isMcConnected() { return connected; }
 
 // ---------- 事件流 ----------
@@ -585,6 +614,8 @@ function handleSseBlock(block) {
         pushWhitelistAll().catch(() => {});
         // 再把 QQ 黑名单对应的游戏ID 推给服务端封禁，补上断线期间服务端没同步到的
         pushBlacklistAll().catch(() => {});
+        // 把现有绑定里的 QQ 全量同步给 PluxLogin（断线期间的绑定变更靠这次补齐）
+        try { onBridgeReady && onBridgeReady(); } catch { /* 同步失败不影响桥 */ }
         return;
     }
     if (event === 'gap') {

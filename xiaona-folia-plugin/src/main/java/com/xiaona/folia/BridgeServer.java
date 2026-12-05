@@ -74,6 +74,7 @@ public class BridgeServer {
 
     private final Plugin plugin;
     private final String version;
+    private final Config cfg;
     private final Config.Bridge bcfg;
     private final Config.Plan pcfg;
     private final McEvents events;
@@ -95,6 +96,7 @@ public class BridgeServer {
                         BindBoard board, WhitelistGate whitelistGate, PositionHistory positions) {
         this.plugin = plugin;
         this.version = version;
+        this.cfg = cfg;
         this.bcfg = cfg.bridge;
         this.pcfg = cfg.plan == null ? new Config.Plan() : cfg.plan;
         this.events = events;
@@ -157,6 +159,10 @@ public class BridgeServer {
         hs.createContext("/bridge/players", ex -> route(ex, this::handlePlayers));
         hs.createContext("/bridge/positions", ex -> route(ex, this::handlePositions));
         hs.createContext("/bridge/homes", ex -> route(ex, this::handleHomes));
+        hs.createContext("/bridge/plux/account", ex -> route(ex, this::handlePluxAccount));
+        hs.createContext("/bridge/plux/password", ex -> route(ex, this::handlePluxPassword));
+        hs.createContext("/bridge/plux/qq", ex -> route(ex, this::handlePluxQQ));
+        hs.createContext("/bridge/plux/import-authme", ex -> route(ex, this::handlePluxImportAuthme));
         hs.createContext("/bridge/player", ex -> route(ex, this::handlePlanPlayer));
         hs.createContext("/bridge/bindcheck", ex -> route(ex, this::handleBindCheck));
         hs.createContext("/bridge/whitelist", ex -> route(ex, this::handleWhitelist));
@@ -207,6 +213,90 @@ public class BridgeServer {
         } finally {
             try { ex.close(); } catch (Exception ignored) {}
         }
+    }
+
+    // ---------- PluxLogin ----------
+    /** GET /bridge/plux/account?name=玩家 —— 是否注册、绑定的 QQ / 邮箱 / 2FA */
+    private void handlePluxAccount(HttpExchange ex, String body) throws IOException {
+        String name = "";
+        String q = ex.getRequestURI().getRawQuery();
+        if (q != null) {
+            for (String kv : q.split("&")) {
+                int i = kv.indexOf('=');
+                if (i > 0 && "name".equals(kv.substring(0, i))) {
+                    name = java.net.URLDecoder.decode(kv.substring(i + 1), java.nio.charset.StandardCharsets.UTF_8);
+                    break;
+                }
+            }
+        }
+        if (name.isBlank()) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "缺少 name"));
+            return;
+        }
+        Map<String, Object> out = PluxHook.account(name);
+        out.put("ok", !out.containsKey("error"));
+        sendJson(ex, 200, out);
+    }
+
+    /** POST /bridge/plux/password {name, oldPassword, newPassword, allowRegister} */
+    private void handlePluxPassword(HttpExchange ex, String body) throws IOException {
+        JsonObject req = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
+        String name = opt(req, "name");
+        String oldPwd = opt(req, "oldPassword");
+        String newPwd = opt(req, "newPassword");
+        boolean allowRegister = req.has("allowRegister") && req.get("allowRegister").getAsBoolean();
+        if (name.isBlank() || newPwd.length() < 6 || newPwd.length() > 32) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "参数不完整（密码 6~32 位）"));
+            return;
+        }
+        if (!newPwd.matches("[a-zA-Z0-9_!@#$%^&*]+")) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "游戏密码只能包含英文、数字和 _!@#$%^&*"));
+            return;
+        }
+        String err = PluxHook.setPassword(name, oldPwd, newPwd, allowRegister);
+        sendJson(ex, 200, err == null ? Map.of("ok", true) : Map.of("ok", false, "error", err));
+    }
+
+    /** POST /bridge/plux/qq {name, qq} —— 小钠绑定变化时把 QQ 写进 PluxLogin（qq 为空 = 解绑） */
+    private void handlePluxQQ(HttpExchange ex, String body) throws IOException {
+        JsonObject req = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
+        String name = opt(req, "name");
+        String qq = opt(req, "qq");
+        if (name.isBlank()) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "缺少 name"));
+            return;
+        }
+        String err = PluxHook.setQQ(name, qq);
+        sendJson(ex, 200, err == null ? Map.of("ok", true) : Map.of("ok", false, "error", err));
+    }
+
+    /** POST /bridge/plux/import-authme {path?, table?} —— 通过 PluxLogin REST API 导入 AuthMe 账号 */
+    private void handlePluxImportAuthme(HttpExchange ex, String body) throws IOException {
+        JsonObject req = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
+        String path = opt(req, "path");
+        if (path.isBlank()) path = detectAuthmeDb();
+        if (path.isBlank()) {
+            sendJson(ex, 200, Map.of("ok", false, "error", "没找到 plugins/AuthMe/authme.db"));
+            return;
+        }
+        String table = opt(req, "table");
+        Config.Plux p = cfg == null ? null : cfg.plux;
+        String r = PluxHook.importAuthme(p == null ? "http://127.0.0.1:8701" : p.apiUrl,
+                p == null ? "" : p.secret, path, table);
+        boolean ok = r != null && !r.startsWith("导入失败") && !r.startsWith("预检失败");
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("ok", ok);
+        out.put("path", path);
+        out.put("result", r);
+        sendJson(ex, 200, out);
+    }
+
+    private static String detectAuthmeDb() {
+        String[] candidates = {"plugins/AuthMe/authme.db", "plugins/AuthMe/authme.sqlite", "plugins/AuthMe/authme.db3"};
+        for (String c : candidates) {
+            if (java.nio.file.Files.isRegularFile(java.nio.file.Path.of(c))) return c;
+        }
+        return "";
     }
 
     private void handleNotFound(HttpExchange ex, String body) throws IOException {

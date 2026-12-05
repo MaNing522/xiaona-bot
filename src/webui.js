@@ -17,7 +17,7 @@ import { renderCaptcha } from './captcha.js';
 import { bot, logs, takeover, pushTakeoverMsg, getSendMsg, setTakeoverMode } from './state.js';
 import { logger } from './logger.js';
 import { isAiEnabled, balanceEndpoint, getProviderInfo } from './aiService.js';
-import { isMcConnected, getGameBans, banPlayers, banEachPlayer, unbanEachPlayer, revokePunishments, getBridgeTarget, isMcConfigured, getPlayerPositions, getHomes, getPlayers } from './mcbridge.js';
+import { isMcConnected, getGameBans, banPlayers, banEachPlayer, unbanEachPlayer, revokePunishments, getBridgeTarget, isMcConfigured, getPlayerPositions, getHomes, pluxSetPassword, getPlayers } from './mcbridge.js';
 import { listProviders, getActiveId, saveProvider, deleteProvider, setActive } from './aiProviders.js';
 import { isSearchEnabled, searchSettings } from './search.js';
 import * as chatCfg from './chatSettings.js';
@@ -539,6 +539,36 @@ async function groupMember(qq) {
   }
 }
 
+/**
+ * 发登录验证码：优先临时会话（SnowLuma 的 send_temp_msg / OneBot 的 private+group_id），
+ * 其次好友私聊；都失败时尽力试好友申请（send_friend_request，部分实现不支持）。
+ * 好友申请留言有长度限制、且新申请会覆盖旧申请，所以验证码复用未过期的那一个、文案也压短。
+ * @returns {Promise<{ok:boolean, action?:string, error?:Error}>}
+ */
+async function sendLoginCode(call, qq, fullText, shortText) {
+  const attempts = [];
+  const gid = String(BRIDGE_GROUP || '').trim();
+  if (gid) {
+    attempts.push(['send_temp_msg', { user_id: Number(qq), group_id: Number(gid), message: fullText }]);
+    attempts.push(['send_private_msg', { user_id: Number(qq), group_id: Number(gid), message: fullText }]);
+  }
+  attempts.push(['send_private_msg', { user_id: Number(qq), message: fullText }]);
+  attempts.push(['send_friend_request', { user_id: Number(qq), message: shortText, comment: shortText }]);
+  let last = null;
+  for (const [action, params] of attempts) {
+    try {
+      const r = await call(action, params);
+      if (r && (r.status === 'failed' || (r.retcode != null && Number(r.retcode) !== 0))) {
+        throw new Error(r.wording || r.message || `retcode=${r.retcode}`);
+      }
+      return { ok: true, action };
+    } catch (e) {
+      last = e;
+    }
+  }
+  return { ok: false, error: last };
+}
+
 function parseCookies(req) {
   const out = {};
   for (const part of String(req.headers.cookie || '').split(';')) {
@@ -1039,6 +1069,17 @@ ${XN_CONFIRM_CSS}
 </div>
 
 <div class="card">
+  <h2>游戏密码</h2>
+  <div class="hint">修改 PluxLogin 的游戏登录密码（6-32 位，英文/数字/ _!@#$%^&*）。已注册账号需要原密码；未注册会直接设置初始密码。</div>
+  <label>游戏ID</label><select id="pwdGame" style="width:100%"></select>
+  <label>原密码（未注册可留空）</label><input id="gameOld" type="password" autocomplete="current-password">
+  <label>新密码（6-32 位）</label><input id="gameNew" type="password" autocomplete="new-password">
+  <label>确认新密码</label><input id="gameNew2" type="password" autocomplete="new-password">
+  <div class="row" style="margin-top:12px"><button id="saveGamePwd">保存游戏密码</button></div>
+  <div class="err" id="gamePwdErr"></div>
+</div>
+
+<div class="card">
   <h2>我的位置热力图</h2>
   <div class="hint">只显示你绑定游戏ID 走过的区块（颜色深浅=走过次数），别的玩家看不到你的，你也看不到别人的。</div>
   <div class="row" style="margin-top:12px">
@@ -1097,9 +1138,25 @@ function load(){
     });
     $('oldWrap').style.display=(j.hasPassword && !j.viaCode)?'block':'none';
     $('pwdHint').textContent=j.hasPassword?(j.viaCode?'本次是验证码登录，可直接设置新密码。':'支持中文密码；忘记密码就用验证码登录后重设。'):'还没设置密码，设置后就能用 QQ 号+密码登录（支持中文）。';
+    var pg=$('pwdGame');
+    if(pg)pg.innerHTML=bs.length?bs.map(function(b){return '<option value="'+esc(b.id)+'">'+esc(b.id)+'</option>'}).join(''):'<option value="">未绑定游戏ID</option>';
   });
   loadHomes();
 }
+$('saveGamePwd').onclick=function(){
+  var sel=$('pwdGame'),id=sel?sel.value:'';
+  var op=$('gameOld').value,np=$('gameNew').value,np2=$('gameNew2').value;
+  var msg=$('gamePwdErr');
+  if(!id){msg.textContent='先绑定游戏ID';return}
+  if(np.length<6||np.length>32){msg.textContent='新密码需要 6-32 位';return}
+  if(np!==np2){msg.textContent='两次输入的新密码不一致';return}
+  $('saveGamePwd').disabled=true;msg.textContent='';
+  post('/api/me/game-password',{gameId:id,oldPassword:op,newPassword:np},function(st,j){
+    $('saveGamePwd').disabled=false;
+    msg.textContent=(j&&j.ok)?'✅ 游戏密码已更新':((j&&j.error)||'修改失败');
+    if(j&&j.ok){$('gameOld').value='';$('gameNew').value='';$('gameNew2').value='';}
+  });
+};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function copyText(t){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t);return}
@@ -2681,16 +2738,19 @@ async function route(req, res, url) {
     if (hourN > QQ_CODE_MAX_PER_HOUR) return sendJSON(res, 429, { ok: false, error: '这个 QQ 一小时最多发 5 次验证码' });
     const call = getSendMsg();
     if (!call) return sendJSON(res, 503, { ok: false, error: '机器人还没连上 QQ，发不了验证码' });
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    try {
-      await call('send_private_msg', { user_id: Number(qq), message: `【小钠面板】登录验证码：${code}（5 分钟内有效）。不是你本人操作请忽略，别把验证码发给任何人。` });
-    } catch (e) {
-      logger.warn(`[面板] 给 QQ ${qq} 发验证码失败：${e && e.message ? e.message : e}`);
-      return sendJSON(res, 502, { ok: false, error: '验证码发送失败（对方可能没加机器人好友）' });
+    // 复用未过期的验证码：好友申请的新消息会覆盖旧消息，复用同一个码就不会出现"看到的是旧码"
+    const prev = loginCodes.get(qq);
+    const code = prev && now < prev.exp ? prev.code : String(Math.floor(100000 + Math.random() * 900000));
+    const sent = await sendLoginCode(call, qq,
+      `【小钠面板】登录验证码：${code}（5 分钟内有效）。不是你本人操作请忽略，别把验证码发给任何人。`,
+      `小钠验证码 ${code}`);
+    if (!sent.ok) {
+      logger.warn(`[面板] 给 QQ ${qq} 发验证码失败：${sent.error && sent.error.message ? sent.error.message : sent.error}`);
+      return sendJSON(res, 502, { ok: false, error: '验证码发送失败：对方未开启临时会话且不是机器人好友。请在群里允许临时会话，或先加小钠好友。' });
     }
     loginCodes.set(qq, { code, exp: now + QQ_CODE_TTL, tries: 0 });
     codeSendLog.set(qq, { at: now, hourAt: rec && now - rec.hourAt < 3600000 ? rec.hourAt : now, hourN });
-    logger.info(`[面板] 已给 QQ ${qq} 发送登录验证码`);
+    logger.info(`[面板] 已给 QQ ${qq} 发送登录验证码（${sent.action}）`);
     return sendJSON(res, 200, { ok: true, ttl: QQ_CODE_TTL / 1000 });
   }
 
@@ -2840,6 +2900,26 @@ async function route(req, res, url) {
       }
     }
     return sendJSON(res, 200, { ok: true, homes });
+  }
+  // 游戏登录密码（PluxLogin）：只能改自己绑定游戏ID 的密码
+  if (url.pathname === '/api/me/game-password' && req.method === 'POST') {
+    const body = await readBody(req);
+    const gameId = String(body.gameId || '').trim();
+    const oldPassword = String(body.oldPassword || '');
+    const newPassword = String(body.newPassword || '');
+    const ids = getGameIdsOf(sess.qq);
+    if (!ids.some((id) => String(id).toLowerCase() === gameId.toLowerCase())) {
+      return sendJSON(res, 403, { ok: false, error: '只能改自己绑定游戏ID 的密码' });
+    }
+    if (newPassword.length < 6 || newPassword.length > 32) {
+      return sendJSON(res, 400, { ok: false, error: '新密码需要 6-32 位' });
+    }
+    try {
+      await pluxSetPassword(gameId, oldPassword, newPassword, true);
+      return sendJSON(res, 200, { ok: true });
+    } catch (e) {
+      return sendJSON(res, 200, { ok: false, error: String((e && e.message) || e) });
+    }
   }
   if (url.pathname === '/api/me/unbind' && req.method === 'POST') {
     const b = await readBody(req);
