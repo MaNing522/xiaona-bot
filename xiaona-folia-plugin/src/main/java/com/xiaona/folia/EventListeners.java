@@ -75,8 +75,7 @@ public class EventListeners implements Listener {
 
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
-        // Paradigm 名单优先：被封的直接按旧封禁屏踢掉，不再进白名单判定
-        if (ParadigmStore.kickIfBanned(event)) return;
+        // 封禁走服务器原版 UserBanList（Bukkit 在事件前已判定），这里只处理白名单
         WhitelistGate gate = plugin.whitelistGate();
         if (gate != null) gate.handlePreLogin(event);
     }

@@ -34,6 +34,7 @@ public class XiaonaPlugin extends JavaPlugin {
     private BindBoard bindBoard;
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
+    private MotdListener motd;
     private final Map<UUID, ScheduledTask> trackTasks = new ConcurrentHashMap<>();
 
     @Override
@@ -48,7 +49,6 @@ public class XiaonaPlugin extends JavaPlugin {
                 return;
             }
             toggles = new RuntimeToggles(config);
-            ParadigmStore.available();
             events = new McEvents(this, config.bridge.queueSize);
             events.setTagColor(config.bridge.prefixColor);
             int zh = ZhText.size();
@@ -69,6 +69,8 @@ public class XiaonaPlugin extends JavaPlugin {
                     bindBoard, whitelistGate, positions);
 
             getServer().getPluginManager().registerEvents(new EventListeners(this), this);
+            motd = new MotdListener(this);
+            getServer().getPluginManager().registerEvents(motd, this);
             registerCommands();
 
             if (whitelistGate.enabled()) whitelistGate.onServerStarted();
@@ -158,6 +160,7 @@ public class XiaonaPlugin extends JavaPlugin {
         if (p == null) return;
         if (bindBoard != null) bindBoard.onJoin(p);
         if (positions != null) track(p);
+        if (announce && motd != null) motd.sendJoin(p);
         RuntimeToggles t = toggles;
         if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
             events.join(p.getName(), p.isOp(), realIpOf(p));

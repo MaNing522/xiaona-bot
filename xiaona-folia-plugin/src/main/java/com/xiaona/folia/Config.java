@@ -59,6 +59,8 @@ public class Config {
         public boolean enabled = false;
         public String group = "714965699";
         public String kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID>（支持中文名，如 小明）完成绑定后再进服。";
+        /** 白名单全量同步时始终保留的名字（不区分大小写），默认保留小钠自己的 MC 账号 */
+        public List<String> exempt = new ArrayList<>(List.of("xiaona"));
     }
 
     /** MC 服务器侧的桥：向机器人推送游戏事件、接收它投递的文本 */
@@ -182,6 +184,10 @@ public class Config {
         if (whitelist.kickMessage == null || whitelist.kickMessage.isBlank()) {
             whitelist.kickMessage = "你还未绑定游戏ID。\n请加入 QQ 群 {group}，发送 #绑定 <游戏ID>（支持中文名，如 小明）完成绑定后再进服。";
         }
+        if (whitelist.exempt == null) whitelist.exempt = new ArrayList<>();
+        whitelist.exempt.removeIf(s -> s == null || s.isBlank());
+        whitelist.exempt.replaceAll(s -> s.trim().toLowerCase(java.util.Locale.ROOT));
+        if (!whitelist.exempt.contains("xiaona")) whitelist.exempt.add("xiaona");
 
         if (heatmap == null) heatmap = new Heatmap();
         heatmap.saveSec = Math.min(3600, Math.max(5, heatmap.saveSec));
