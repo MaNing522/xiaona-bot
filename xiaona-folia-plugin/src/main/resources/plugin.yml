@@ -1,0 +1,19 @@
+name: Xiaona
+version: '3.0.0'
+main: com.xiaona.folia.XiaonaPlugin
+api-version: '1.21'
+folia-supported: true
+description: 小钠桥 - MC 服务器侧的 QQ 互联桥（Folia/Paper）
+author: xiaona
+commands:
+  xn:
+    description: 私聊小钠
+    usage: /xn <内容>
+  xiaona:
+    description: 小钠桥管理命令
+    usage: /xiaona <list|on|off|mcto|tomc> ...
+    permission: xiaona.admin
+permissions:
+  xiaona.admin:
+    description: 小钠桥管理
+    default: op

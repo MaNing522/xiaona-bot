@@ -1,0 +1,259 @@
+package com.xiaona.folia;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 小钠桥 Folia/Paper 插件入口。
+ *
+ * 机器人（Node）仍跑在别处：它主动调用本插件的 HTTP 接口，并挂着 SSE 长连接收游戏事件。
+ * 插件只做"MC 服务器侧的桥"，不做端口复用 —— 对外端口的 HTTP 转发由 start.sh 里的 portmux.jar 负责。
+ */
+public class XiaonaPlugin extends JavaPlugin {
+    private Config config;
+    private RuntimeToggles toggles;
+    private McEvents events;
+    private BridgeServer bridge;
+    private BindBoard bindBoard;
+    private WhitelistGate whitelistGate;
+    private PositionHistory positions;
+    private final Map<UUID, ScheduledTask> trackTasks = new ConcurrentHashMap<>();
+
+    @Override
+    public void onEnable() {
+        BotState.init(getLogger());
+        BotState.log("小钠桥插件初始化中 ...");
+        try {
+            config = Config.load(getDataFolder().toPath());
+            migrateLegacySecret();
+            if (!config.enabled) {
+                BotState.log("总开关已关闭（config.json 的 enabled=false），小钠桥插件已跳过启动。");
+                return;
+            }
+            toggles = new RuntimeToggles(config);
+            events = new McEvents(this, config.bridge.queueSize);
+            events.setTagColor(config.bridge.prefixColor);
+
+            boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
+            bindBoard = whitelistMode ? null : new BindBoard(this, config.board);
+            whitelistGate = new WhitelistGate(this, config.whitelist);
+            whitelistGate.setEvents(events);
+
+            if (config.heatmap != null && config.heatmap.enabled) {
+                positions = new PositionHistory(this, config.heatmap.saveSec);
+            }
+
+            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
+                    bindBoard, whitelistGate, positions);
+
+            getServer().getPluginManager().registerEvents(new EventListeners(this), this);
+            registerCommands();
+
+            if (whitelistGate.enabled()) whitelistGate.onServerStarted();
+
+            if (positions != null) {
+                positions.init();
+                long sec = Math.max(5, config.heatmap.saveSec);
+                Bukkit.getAsyncScheduler().runAtFixedRate(this, task -> positions.saveNow(), sec, sec, TimeUnit.SECONDS);
+            }
+
+            bridge.start(config.http.host, config.http.port);
+
+            // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
+            for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
+
+            bridge.logCapabilities();
+            BotState.log("小钠桥插件加载完成。配置目录: " + getDataFolder());
+        } catch (Throwable t) {
+            BotState.error("初始化失败: " + t);
+            getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
+        }
+    }
+
+    /** 首次启动时，如果本插件还没配密钥，尝试复用旧 Fabric 版 config/xiaona/config.json 里的 bridge.secret */
+    private void migrateLegacySecret() {
+        try {
+            if (config == null || config.bridge == null) return;
+            if (config.bridge.secret != null && !config.bridge.secret.isBlank()) return;
+            Path root = getServer().getWorldContainer().toPath();
+            Path legacy = root.resolve("config").resolve("xiaona").resolve("config.json");
+            if (!Files.isRegularFile(legacy)) return;
+            JsonObject obj = JsonParser.parseString(Files.readString(legacy, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (!obj.has("bridge") || !obj.get("bridge").isJsonObject()) return;
+            JsonObject b = obj.getAsJsonObject("bridge");
+            String s = b.has("secret") && !b.get("secret").isJsonNull() ? b.get("secret").getAsString() : "";
+            if (s != null && s.trim().length() >= BridgeAuth.MIN_SECRET_LEN) {
+                config.bridge.secret = s.trim();
+                config.save(getDataFolder().toPath());
+                BotState.log("[配置] 已从旧 Fabric 配置迁移 bridge.secret");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onDisable() {
+        if (positions != null) positions.saveNow();
+        if (bridge != null) bridge.stop();
+        trackTasks.clear();
+    }
+
+    // ---------- 玩家进出 ----------
+    public void onPlayerJoin(Player p, boolean announce) {
+        if (p == null) return;
+        if (bindBoard != null) bindBoard.onJoin(p);
+        if (positions != null) track(p);
+        RuntimeToggles t = toggles;
+        if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
+            events.join(p.getName(), p.isOp(), realIpOf(p));
+        }
+    }
+
+    public void onPlayerQuit(Player p, boolean announce) {
+        if (p == null) return;
+        cancelTrack(p);
+        RuntimeToggles t = toggles;
+        if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
+            events.leave(p.getName(), p.isOp());
+        }
+    }
+
+    public void onPlayerRespawn(Player p) {
+        if (p == null) return;
+        if (bindBoard != null) bindBoard.onRespawn(p);
+        if (positions != null) {
+            cancelTrack(p);
+            track(p);
+        }
+    }
+
+    private void track(Player p) {
+        UUID id = p.getUniqueId();
+        if (trackTasks.containsKey(id)) return;
+        try {
+            ScheduledTask task = p.getScheduler().runAtFixedRate(this, t -> {
+                try {
+                    String dim = p.getWorld().getKey().toString();
+                    positions.record(p.getName(), dim, p.getLocation().getX(), p.getLocation().getZ());
+                } catch (Exception ignored) {}
+            }, null, 20L, 20L);
+            trackTasks.put(id, task);
+        } catch (Exception ignored) {}
+    }
+
+    private void cancelTrack(Player p) {
+        ScheduledTask task = trackTasks.remove(p.getUniqueId());
+        if (task != null) {
+            try { task.cancel(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static String realIpOf(Player p) {
+        try {
+            InetSocketAddress addr = p.getAddress();
+            if (addr != null && addr.getAddress() != null) return addr.getAddress().getHostAddress();
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    // ---------- 命令 ----------
+    private void registerCommands() {
+        PluginCommand xn = getCommand("xn");
+        if (xn != null) xn.setExecutor(this::onXn);
+        PluginCommand manage = getCommand("xiaona");
+        if (manage != null) manage.setExecutor(this::onManage);
+    }
+
+    private boolean onXn(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage("该命令仅玩家可用。");
+            return true;
+        }
+        RuntimeToggles t = toggles;
+        if (t == null || !t.enabled || !t.chatToBridge) {
+            p.sendMessage("小钠当前已关闭。");
+            return true;
+        }
+        if (events.streamClients() == 0) {
+            p.sendMessage("小钠当前不在线（本机机器人未连接服务器）。");
+            return true;
+        }
+        String text = String.join(" ", args).trim();
+        if (text.isEmpty()) {
+            p.sendMessage("用法：/xn <内容>");
+            return true;
+        }
+        events.privateMsg(p.getName(), text, p.isOp());
+        return true;
+    }
+
+    private boolean onManage(CommandSender sender, Command command, String label, String[] args) {
+        if (sender instanceof Player p && !p.isOp()) {
+            sender.sendMessage("权限不足。");
+            return true;
+        }
+        if (toggles == null) {
+            sender.sendMessage("小钠桥未初始化。");
+            return true;
+        }
+        if (args.length == 0) {
+            sender.sendMessage(statusLine());
+            return true;
+        }
+        String sub = args[0].toLowerCase();
+        if ("list".equals(sub)) {
+            sender.sendMessage(toggles.status());
+            return true;
+        }
+        if ("on".equals(sub) || "off".equals(sub)) {
+            boolean on = "on".equals(sub);
+            toggles.enabled = on;
+            sender.sendMessage("✅ 整机已" + (on ? "开启" : "关闭") + "。");
+            return true;
+        }
+        if (("mcto".equals(sub) || "tomc".equals(sub)) && args.length >= 2) {
+            boolean on = "on".equalsIgnoreCase(args[1]);
+            String r = toggles.toggle(sub, on);
+            if (r != null) sender.sendMessage("✅ " + r);
+            else sender.sendMessage("未知项：" + sub);
+            return true;
+        }
+        sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off]");
+        return true;
+    }
+
+    private String statusLine() {
+        String net;
+        if (bridge != null && bridge.isRunning()) net = "监听 127.0.0.1:" + bridge.boundPort();
+        else net = "未启动";
+        return "[小钠桥] 整机: " + (toggles.enabled ? "开" : "关")
+                + " | " + net
+                + " | 在线: " + (events == null ? 0 : events.playerCount())
+                + " | 本机连接: " + (events != null && events.streamClients() > 0 ? "已连接" : "未连接")
+                + " | 白名单模式: " + (whitelistGate != null && whitelistGate.enabled() ? "开" : "关")
+                + " | 私聊命令: /xn";
+    }
+
+    // ---------- 供监听器使用 ----------
+    public McEvents events() { return events; }
+    public RuntimeToggles toggles() { return toggles; }
+    public WhitelistGate whitelistGate() { return whitelistGate; }
+    public BridgeServer bridge() { return bridge; }
+    public PositionHistory positions() { return positions; }
+}
