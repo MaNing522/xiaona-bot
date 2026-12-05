@@ -107,7 +107,7 @@ public class XiaonaPlugin extends JavaPlugin {
                     BotState.log("[PluxLogin] 没找到 AuthMe 数据库（plugins/AuthMe/authme.db），跳过导入。");
                     return;
                 }
-                String r = PluxHook.importAuthme(config.plux.apiUrl, config.plux.secret, path, "authme");
+                String r = PluxHook.importAuthme(this, path, "authme");
                 boolean ok = r != null && !r.startsWith("导入失败") && !r.startsWith("预检失败");
                 if (ok) Files.writeString(marker, r, StandardCharsets.UTF_8);
                 BotState.log("[PluxLogin] AuthMe 导入" + (ok ? "已提交" : "失败") + "：" + r);

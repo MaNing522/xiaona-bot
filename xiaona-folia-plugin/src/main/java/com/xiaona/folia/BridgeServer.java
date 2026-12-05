@@ -280,9 +280,12 @@ public class BridgeServer {
             return;
         }
         String table = opt(req, "table");
-        Config.Plux p = cfg == null ? null : cfg.plux;
-        String r = PluxHook.importAuthme(p == null ? "http://127.0.0.1:8701" : p.apiUrl,
-                p == null ? "" : p.secret, path, table);
+        Plugin hh = Bukkit.getPluginManager().getPlugin("PluxLogin");
+        if (hh == null || !hh.isEnabled()) {
+            sendJson(ex, 200, Map.of("ok", false, "error", "PluxLogin 未安装或未启用"));
+            return;
+        }
+        String r = PluxHook.importAuthme(hh, path, table);
         boolean ok = r != null && !r.startsWith("导入失败") && !r.startsWith("预检失败");
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("ok", ok);

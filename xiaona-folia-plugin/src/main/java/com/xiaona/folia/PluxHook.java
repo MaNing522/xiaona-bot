@@ -1,21 +1,16 @@
 package com.xiaona.folia;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * PluxLogin 登录插件适配层。
@@ -28,8 +23,6 @@ import java.util.UUID;
  */
 public final class PluxHook {
     private static final Object LOCK = new Object();
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(3)).build();
 
     private static boolean tried;
     private static long lastTry;
@@ -157,50 +150,43 @@ public final class PluxHook {
         }
     }
 
-    /** 通过 PluxLogin REST API 导入 AuthMe 的 SQLite 数据库（dry-run → confirm）。 */
-    public static String importAuthme(String apiUrl, String secret, String path, String table) {
+    /**
+     * 直接反射调用 PluxLogin 的 AuthMeImportService（dryRun → importData），
+     * 不依赖它的 HTTP API / token 轮询。同步等 Future 完成。
+     */
+    public static String importAuthme(Plugin plugin, String path, String table) {
+        if (plugin == null || !plugin.isEnabled()) return "PluxLogin 未安装或未启用";
         if (!init()) return "PluxLogin 未安装或未就绪";
         try {
-            JsonObject src = new JsonObject();
-            src.addProperty("type", "sqlite");
-            src.addProperty("path", path);
-            src.addProperty("table", table == null || table.isBlank() ? "authme" : table);
-            String dry = post(apiUrl, secret, "/api/v1/imports/authme/dry-run", src.toString());
-            JsonObject d = JsonParser.parseString(dry).getAsJsonObject();
-            JsonObject body = d.has("data") && d.get("data").isJsonObject() ? d.getAsJsonObject("data") : d;
-            String jobId = text(body, "id");
-            String token = text(body, "confirmationToken");
-            if (jobId.isEmpty() || token.isEmpty()) return "预检失败：" + dry;
-            JsonObject confirm = new JsonObject();
-            confirm.addProperty("jobId", jobId);
-            confirm.addProperty("confirmationToken", token);
-            return post(apiUrl, secret, "/api/v1/imports/authme/confirm", confirm.toString());
+            ClassLoader cl = plugin.getClass().getClassLoader();
+            Class<?> srcCls = Class.forName("com.plux.login.importer.authme.SourceConfig", true, cl);
+            Object src = srcCls.getMethod("sqlite", String.class, String.class)
+                    .invoke(null, path, table == null || table.isBlank() ? "authme" : table);
+            Object service = plugin.getClass().getMethod("getAuthMeImportService").invoke(plugin);
+            Method dry = service.getClass().getMethod("dryRun", srcCls);
+            Method imp = service.getClass().getMethod("importData", srcCls);
+            Object dryReport = ((CompletableFuture<?>) dry.invoke(service, src)).get(90, TimeUnit.SECONDS);
+            BotState.log("[PluxLogin] AuthMe 预检：" + reportText(dryReport));
+            Object report = ((CompletableFuture<?>) imp.invoke(service, src)).get(180, TimeUnit.SECONDS);
+            return "导入完成：" + reportText(report);
         } catch (Throwable t) {
             return "导入失败：" + msg(t);
         }
     }
 
-    private static String post(String apiUrl, String secret, String path, String body) throws Exception {
-        String base = (apiUrl == null || apiUrl.isBlank()) ? "http://127.0.0.1:8701"
-                : apiUrl.trim().replaceAll("/+$", "");
-        HttpRequest req = HttpRequest.newBuilder(URI.create(base + path))
-                .timeout(Duration.ofSeconds(30))
-                .header("Authorization", "Bearer " + (secret == null ? "" : secret))
-                .header("Content-Type", "application/json; charset=utf-8")
-                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                .build();
-        HttpResponse<String> res = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (res.statusCode() >= 300) {
-            throw new IllegalStateException("HTTP " + res.statusCode() + " " + res.body());
-        }
-        return res.body();
-    }
-
-    private static String text(JsonObject o, String key) {
+    private static String reportText(Object r) {
+        if (r == null) return "null";
         try {
-            return o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : "";
-        } catch (Exception e) {
-            return "";
+            Class<?> c = r.getClass();
+            return "total=" + c.getMethod("getTotal").invoke(r)
+                    + " imported=" + c.getMethod("getImported").invoke(r)
+                    + " skipped=" + c.getMethod("getSkipped").invoke(r)
+                    + " conflicts=" + c.getMethod("getConflicts").invoke(r)
+                    + " failed=" + c.getMethod("getFailed").invoke(r)
+                    + " requiresReset=" + c.getMethod("getRequiresReset").invoke(r)
+                    + " messages=" + c.getMethod("getMessages").invoke(r);
+        } catch (Throwable t) {
+            return String.valueOf(r);
         }
     }
 
