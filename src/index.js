@@ -25,7 +25,7 @@ import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clea
 import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
-import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget } from './mcbridge.js';
+import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
 import { nextShakeLine } from './shake.js';
 import { parseForwardInput, buildForwardNodes, rawArgAfter } from './forward.js';
 import { maskForwardText, librarySize } from './tencentWords.js';
@@ -230,8 +230,19 @@ initBindings(SAVE_DIR, {
     for (const id of ids) {
       bindCheck(id).catch((e) => logger.warn('[MC桥] 刷新计分板失败:', e.message));
       pushWhitelist(id, all.has(String(id).toLowerCase())).catch(() => {});
+      // 把该ID 当前绑定的 QQ 同步给 PluxLogin（解绑时传空串）
+      const qq = getQqOf(id);
+      pluxSetQQ(id, qq ? String(qq) : '').catch(() => {});
     }
   },
+});
+
+// 连上桥后把现有绑定里的 QQ 全量同步给 PluxLogin（断线期间的变更靠这次补齐）
+setOnBridgeReady(() => {
+  for (const id of getReceivers()) {
+    const qq = getQqOf(id);
+    pluxSetQQ(id, qq ? String(qq) : '').catch(() => {});
+  }
 });
 
 // ---------- 黑名单 → 服务器封禁名单同步 ----------

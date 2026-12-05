@@ -26,6 +26,18 @@ public class Config {
     public Board board = new Board();
     public Whitelist whitelist = new Whitelist();
     public Heatmap heatmap = new Heatmap();
+    public Plux plux = new Plux();
+
+    /**
+     * PluxLogin 登录插件：改密码 / 同步 QQ 绑定由小钠桥直接调用它的内部方法；
+     * AuthMe 旧账号在首次启动时通过它的 REST API 导入（需要 api.enabled=true）。
+     */
+    public static class Plux {
+        public boolean enabled = true;
+        public String apiUrl = "http://127.0.0.1:8701";
+        public String secret = "";              // 与 plugins/PluxLogin/settings.yml 的 api.secret 一致
+        public boolean autoImportAuthme = true; // 首次启动自动导入 plugins/AuthMe/authme.db
+    }
 
     /** 位置热力图：记录每个玩家加载过的区块，定期落盘到插件数据目录 */
     public static class Heatmap {
@@ -173,5 +185,11 @@ public class Config {
 
         if (heatmap == null) heatmap = new Heatmap();
         heatmap.saveSec = Math.min(3600, Math.max(5, heatmap.saveSec));
+
+        if (plux == null) plux = new Plux();
+        if (plux.apiUrl == null || plux.apiUrl.isBlank()) plux.apiUrl = "http://127.0.0.1:8701";
+        plux.apiUrl = plux.apiUrl.trim().replaceAll("/+$", "");
+        if (plux.secret == null) plux.secret = "";
+        plux.secret = plux.secret.trim();
     }
 }

@@ -79,6 +79,7 @@ public class XiaonaPlugin extends JavaPlugin {
             }
 
             bridge.start(config.http.host, config.http.port);
+            maybeAutoImportAuthme();
 
             // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
             for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
@@ -89,6 +90,39 @@ public class XiaonaPlugin extends JavaPlugin {
             BotState.error("初始化失败: " + t);
             getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
         }
+    }
+
+    /**
+     * 首次启动时把 AuthMe 的账号通过 PluxLogin 的 REST API 导入（只成功一次，结果写标记文件）。
+     * 失败不写标记，下次启动会重试；删除 plugins/Xiaona/plux-authme-imported.txt 可强制重导。
+     */
+    private void maybeAutoImportAuthme() {
+        if (config == null || config.plux == null || !config.plux.enabled || !config.plux.autoImportAuthme) return;
+        Path marker = getDataFolder().toPath().resolve("plux-authme-imported.txt");
+        if (Files.exists(marker)) return;
+        Bukkit.getAsyncScheduler().runDelayed(this, task -> {
+            try {
+                String path = authmeDbPath();
+                if (path == null) {
+                    BotState.log("[PluxLogin] 没找到 AuthMe 数据库（plugins/AuthMe/authme.db），跳过导入。");
+                    return;
+                }
+                String r = PluxHook.importAuthme(config.plux.apiUrl, config.plux.secret, path, "authme");
+                boolean ok = r != null && !r.startsWith("导入失败") && !r.startsWith("预检失败");
+                if (ok) Files.writeString(marker, r, StandardCharsets.UTF_8);
+                BotState.log("[PluxLogin] AuthMe 导入" + (ok ? "已提交" : "失败") + "：" + r);
+            } catch (Throwable e) {
+                BotState.log("[PluxLogin] AuthMe 自动导入失败：" + e);
+            }
+        }, 8, TimeUnit.SECONDS);
+    }
+
+    private static String authmeDbPath() {
+        String[] candidates = {"plugins/AuthMe/authme.db", "plugins/AuthMe/authme.sqlite", "plugins/AuthMe/authme.db3"};
+        for (String c : candidates) {
+            if (Files.isRegularFile(Path.of(c))) return c;
+        }
+        return null;
     }
 
     /** 首次启动时，如果本插件还没配密钥，尝试复用旧 Fabric 版 config/xiaona/config.json 里的 bridge.secret */
