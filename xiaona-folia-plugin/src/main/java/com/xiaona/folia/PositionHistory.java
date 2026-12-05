@@ -21,8 +21,9 @@ import java.util.Map;
  * 玩家"加载过的区块"记录（网页「位置热力图」）。
  *
  * 玩家每踏进一个新区块就记一条区块坐标（同一区块只更新最近时间，重新踏进来才累加次数）。
- * 数据保存在插件数据目录的 {@code xiaona-heatmap.json}；旧版 Fabric 数据在
- * {@code config/xiaona-heatmap.json}，首次启动时会自动迁移。
+ * 数据**跟随存档**保存在 {@code <世界目录>/data/xiaona-heatmap.json}（与 Fabric 2.14.1+ 一致，
+ * 删档/换档时数据一起走）；首次启动若目标不存在，会尝试从插件目录或旧的
+ * {@code config/xiaona-heatmap.json} 迁移。
  */
 public final class PositionHistory {
     private static final class Series {
@@ -47,28 +48,56 @@ public final class PositionHistory {
         this.saveMs = Math.max(5, saveSec) * 1000L;
     }
 
-    /** 确定数据文件，并尝试迁移旧 Fabric 数据 */
+    /** 确定数据文件（跟随存档），并尝试迁移旧数据 */
     public void init() {
-        Path target = plugin.getDataFolder().toPath().resolve("xiaona-heatmap.json");
+        Path target = saveFile();
         try {
             Files.createDirectories(target.getParent());
         } catch (Exception ignored) {}
-        if (!Files.isRegularFile(target)) {
-            // 旧 Fabric 版数据在服务器根目录 config/xiaona-heatmap.json
-            try {
-                Path root = plugin.getServer().getWorldContainer().toPath();
-                Path legacy = root.resolve("config").resolve("xiaona-heatmap.json");
-                if (Files.isRegularFile(legacy)) {
-                    Files.copy(legacy, target);
-                    BotState.log("[热力图] 已把旧数据从 config/ 迁移到插件目录: " + target);
-                }
-            } catch (Exception e) {
-                BotState.error("[热力图] 旧数据迁移失败: " + e.getMessage());
-            }
-        }
+        // 目标不存在，或只是上一版留下的空表（< 32 字节）时才迁移，避免覆盖已有数据
+        if (!Files.isRegularFile(target) || sizeOf(target) < 32) migrateLegacy(target);
         file = target;
         load();
         BotState.log("[热力图] 数据文件: " + file);
+    }
+
+    /** 存档目录下的 data/xiaona-heatmap.json（和 Fabric 2.14.1+ 一致） */
+    private Path saveFile() {
+        try {
+            if (!plugin.getServer().getWorlds().isEmpty()) {
+                Path worldDir = plugin.getServer().getWorlds().get(0).getWorldFolder().toPath();
+                return worldDir.resolve("data").resolve("xiaona-heatmap.json");
+            }
+        } catch (Exception ignored) {}
+        return plugin.getDataFolder().toPath().resolve("xiaona-heatmap.json");
+    }
+
+    private static long sizeOf(Path p) {
+        try {
+            return Files.size(p);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** 旧数据候选：插件目录（上一版）、服务器根 config/、config/xiaona/ */
+    private void migrateLegacy(Path target) {
+        try {
+            List<Path> candidates = new ArrayList<>();
+            candidates.add(plugin.getDataFolder().toPath().resolve("xiaona-heatmap.json"));
+            Path root = plugin.getServer().getWorldContainer().toPath();
+            candidates.add(root.resolve("config").resolve("xiaona-heatmap.json"));
+            candidates.add(root.resolve("config").resolve("xiaona").resolve("xiaona-heatmap.json"));
+            for (Path c : candidates) {
+                if (c.equals(target) || !Files.isRegularFile(c) || sizeOf(c) < 32) continue;
+                Files.createDirectories(target.getParent());
+                Files.copy(c, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                BotState.log("[热力图] 已迁移旧数据: " + c + " -> " + target);
+                return;
+            }
+        } catch (Exception e) {
+            BotState.error("[热力图] 旧数据迁移失败: " + e.getMessage());
+        }
     }
 
     /** 记录一次玩家位置（同一区块只刷新最近时间，重新踏进来才 +1 次） */
