@@ -25,7 +25,7 @@ public final class GameCommands {
         CapturingSender sender = new CapturingSender();
         CompletableFuture<Boolean> done = new CompletableFuture<>();
         try {
-            Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            Sched.global(plugin, () -> {
                 try {
                     Bukkit.dispatchCommand(sender, command);
                 } catch (Throwable t) {

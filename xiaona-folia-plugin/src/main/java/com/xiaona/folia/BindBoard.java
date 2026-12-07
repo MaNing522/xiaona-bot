@@ -81,7 +81,7 @@ public class BindBoard {
     }
 
     private void show(Player p) {
-        p.getScheduler().execute(plugin, () -> {
+        Sched.entity(plugin, p, () -> {
             try {
                 ScoreboardManager mgr = Bukkit.getScoreboardManager();
                 if (mgr == null) return;
@@ -103,7 +103,7 @@ public class BindBoard {
     }
 
     private void hide(Player p) {
-        p.getScheduler().execute(plugin, () -> {
+        Sched.entity(plugin, p, () -> {
             try {
                 ScoreboardManager mgr = Bukkit.getScoreboardManager();
                 if (mgr != null) p.setScoreboard(mgr.getMainScoreboard());

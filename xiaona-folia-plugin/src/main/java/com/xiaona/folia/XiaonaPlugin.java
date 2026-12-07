@@ -2,7 +2,6 @@ package com.xiaona.folia;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -10,6 +9,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 小钠桥 Folia/Paper 插件入口。
@@ -35,7 +34,7 @@ public class XiaonaPlugin extends JavaPlugin {
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
     private MotdListener motd;
-    private final Map<UUID, ScheduledTask> trackTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, BukkitTask> trackTasks = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
@@ -78,7 +77,7 @@ public class XiaonaPlugin extends JavaPlugin {
             if (positions != null) {
                 positions.init();
                 long sec = Math.max(5, config.heatmap.saveSec);
-                Bukkit.getAsyncScheduler().runAtFixedRate(this, task -> positions.saveNow(), sec, sec, TimeUnit.SECONDS);
+                Sched.asyncTimer(this, () -> positions.saveNow(), sec * 20, sec * 20);
             }
 
             bridge.start(config.http.host, config.http.port);
@@ -103,7 +102,7 @@ public class XiaonaPlugin extends JavaPlugin {
         if (config == null || config.plux == null || !config.plux.enabled || !config.plux.autoImportAuthme) return;
         Path marker = getDataFolder().toPath().resolve("plux-authme-imported.txt");
         if (Files.exists(marker)) return;
-        Bukkit.getAsyncScheduler().runDelayed(this, task -> {
+        Sched.asyncLater(this, () -> {
             try {
                 String path = authmeDbPath();
                 if (path == null) {
@@ -117,7 +116,7 @@ public class XiaonaPlugin extends JavaPlugin {
             } catch (Throwable e) {
                 BotState.log("[PluxLogin] AuthMe 自动导入失败：" + e);
             }
-        }, 8, TimeUnit.SECONDS);
+        }, 8 * 20);
     }
 
     private static String authmeDbPath() {
@@ -189,18 +188,18 @@ public class XiaonaPlugin extends JavaPlugin {
         UUID id = p.getUniqueId();
         if (trackTasks.containsKey(id)) return;
         try {
-            ScheduledTask task = p.getScheduler().runAtFixedRate(this, t -> {
+            BukkitTask task = Sched.entityTimer(this, p, () -> {
                 try {
                     String dim = p.getWorld().getKey().toString();
                     positions.record(p.getName(), dim, p.getLocation().getX(), p.getLocation().getZ());
                 } catch (Exception ignored) {}
-            }, null, 20L, 20L);
+            }, 20L, 20L);
             trackTasks.put(id, task);
         } catch (Exception ignored) {}
     }
 
     private void cancelTrack(Player p) {
-        ScheduledTask task = trackTasks.remove(p.getUniqueId());
+        BukkitTask task = trackTasks.remove(p.getUniqueId());
         if (task != null) {
             try { task.cancel(); } catch (Exception ignored) {}
         }
