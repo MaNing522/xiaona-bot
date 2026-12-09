@@ -1,0 +1,6 @@
+name: LoginLobby
+version: '1.0.0'
+main: com.xiaona.lobby.LoginLobby
+api-version: '1.21'
+depend: [PluxLogin]
+description: 登录服虚空旁观 + 登录 5 秒后送主服

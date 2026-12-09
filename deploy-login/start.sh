@@ -1,0 +1,69 @@
+#!/bin/bash
+JAVA="/usr/bin/jdk/jdk-25.0.2/bin/java"
+PUBLIC_PORT=43733
+MC_PORT=25566
+HTTP_PORT=25567
+MAIN_PORT=25568
+LOGIN_PORT=25569
+MAIN_MEM=8192
+LOGIN_MEM=1024
+VELOCITY_MEM=512
+
+cd "$(dirname "$0")" || exit 1
+mkdir -p logs login/logs velocity
+
+pkill -f 'PortMux' 2>/dev/null || true
+pkill -f 'portmux.jar' 2>/dev/null || true
+pkill -f 'leaves-1.21.11-159.jar' 2>/dev/null || true
+pkill -f 'velocity.jar' 2>/dev/null || true
+kill_port() {
+    local port="$1"
+    if command -v fuser >/dev/null 2>&1; then fuser -k "${port}/tcp" 2>/dev/null || true; fi
+    if command -v lsof >/dev/null 2>&1; then lsof -ti "tcp:${port}" 2>/dev/null | xargs -r kill 2>/dev/null || true; fi
+}
+sleep 1
+for p in "${PUBLIC_PORT}" "${MC_PORT}" "${MAIN_PORT}" "${LOGIN_PORT}"; do kill_port "$p"; done
+
+sed -i "s/^server-port=.*/server-port=${MAIN_PORT}/" server.properties
+sed -i "s/^query.port=.*/query.port=${MAIN_PORT}/" server.properties
+sed -i "s/^server-port=.*/server-port=${LOGIN_PORT}/" login/server.properties
+
+if [ -f portmux.pid ]; then kill "$(cat portmux.pid)" 2>/dev/null; rm -f portmux.pid; fi
+${JAVA} -cp portmux.jar PortMux "${PUBLIC_PORT}" 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux.log 2>&1 &
+MUX_PID=$!
+echo "${MUX_PID}" > portmux.pid
+sleep 1
+if ! kill -0 "${MUX_PID}" 2>/dev/null; then echo "PortMux 启动失败"; cat logs/portmux.log; exit 1; fi
+
+cleanup() {
+    kill "${MUX_PID}" 2>/dev/null
+    [ -n "${VEL_PID}" ] && kill "${VEL_PID}" 2>/dev/null
+    [ -n "${LOGIN_PID}" ] && kill "${LOGIN_PID}" 2>/dev/null
+    rm -f portmux.pid
+}
+trap cleanup EXIT INT TERM
+
+echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
+echo "[$(date '+%F %T')] 启动 Velocity..."
+(cd velocity && exec ${JAVA} -Xms256M -Xmx${VELOCITY_MEM}M -XX:+UseG1GC -jar velocity.jar) > logs/velocity.log 2>&1 &
+VEL_PID=$!
+sleep 2
+
+echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
+(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar leaves-1.21.11-159.jar nogui) > logs/login.log 2>&1 &
+LOGIN_PID=$!
+sleep 2
+
+echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
+${JAVA} \
+    -Xms${MAIN_MEM}M -Xmx${MAIN_MEM}M \
+    -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+    -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+    -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=16M \
+    -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+    -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
+    -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
+    -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
+    -jar leaves-1.21.11-159.jar nogui
+
+echo "[$(date '+%F %T')] 主服已停止"

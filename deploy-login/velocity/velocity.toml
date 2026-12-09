@@ -1,0 +1,30 @@
+config-version = "2.7"
+bind = "0.0.0.0:25566"
+motd = "§b小钠服务器 §7· §f请先登录"
+show-max-players = 100
+online-mode = false
+force-key-authentication = false
+prevent-client-proxy-connections = false
+player-info-forwarding-mode = "modern"
+forwarding-secret-file = "forwarding.secret"
+announce-forge = false
+[servers]
+login = "127.0.0.1:25569"
+main = "127.0.0.1:25568"
+try = ["login"]
+[forced-hosts]
+[advanced]
+compression-threshold = 256
+compression-level = 6
+login-ratelimit = 3000
+connection-timeout = 5000
+read-timeout = 30000
+haproxy-protocol = false
+tcp-fast-open = true
+bungee-plugin-message-channel = true
+show-ping-requests = false
+failover-on-unexpected-server-disconnect = true
+announce-proxy-commands = true
+log-command-executions = false
+log-player-connections = true
+accepts-transfers = false
