@@ -242,4 +242,21 @@ public class PortMux {
             try { s.close(); } catch (IOException ignored) {}
         }
     }
+
+    /** 独立进程入口：listenPort mcHost mcPort webHost webPort */
+    public static void main(String[] args) throws Exception {
+        if (args.length < 5) {
+            System.out.println("usage: PortMux <listenPort> <mcHost> <mcPort> <webHost> <webPort>");
+            return;
+        }
+        int listenPort = Integer.parseInt(args[0]);
+        int mcPort = Integer.parseInt(args[2]);
+        int webPort = Integer.parseInt(args[4]);
+        PortMux mux = new PortMux(listenPort, webPort, mcPort);
+        if (!mux.start()) {
+            System.exit(1);
+        }
+        System.out.println("[PortMux] listen=" + listenPort + " mc=127.0.0.1:" + mcPort + " http=127.0.0.1:" + webPort);
+        new java.util.concurrent.CountDownLatch(1).await();
+    }
 }
