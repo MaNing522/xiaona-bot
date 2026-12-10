@@ -132,18 +132,24 @@ public class PortMux {
     private void handle(Socket client) {
         Socket upstream = null;
         Integer upPort = null;
+        String peer = peerIp(client);
         try {
             client.setTcpNoDelay(true);
+            System.out.println("[PortMux] accept " + peer);
             byte[] head = new byte[SNIFF_BYTES];
             int n = readHead(client, head);
             if (n <= 0) { close(client); return; }
 
             boolean web = isHttpMethod(head, n);
             int target = web ? webPort : mcPort;
+            StringBuilder hx = new StringBuilder();
+            for (int i = 0; i < n; i++) hx.append(String.format("%02x ", head[i]));
+            System.out.println("[PortMux] " + peer + " head=" + hx + " -> " + (web ? "http" : "mc") + ":" + target);
 
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress("127.0.0.1", target), 5000);
+            System.out.println("[PortMux] " + peer + " upstream connected " + target);
             // 在把首包交给 MC 之前先把映射记好：MC 收到握手时就要能反查到真实 IP
             if (!web) {
                 int lp = upstream.getLocalPort();
@@ -167,6 +173,7 @@ public class PortMux {
             t1.join();
             t2.join();
         } catch (Exception e) {
+            System.out.println("[PortMux] " + peer + " error: " + e);
             close(client);
             close(upstream);
         } finally {
