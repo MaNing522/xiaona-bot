@@ -136,6 +136,8 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             getLogger().info("AuthMe 预检：" + reportText(dryReport));
             Object report = ((CompletableFuture<?>) imp.invoke(service, src)).get(180, TimeUnit.SECONDS);
             getLogger().info("AuthMe 导入完成：" + reportText(report));
+            File parent = marker.getParentFile();
+            if (parent != null) parent.mkdirs();
             try (FileWriter w = new FileWriter(marker)) { w.write(reportText(report)); }
         } catch (Throwable t) {
             getLogger().warning("AuthMe 导入失败：" + t);

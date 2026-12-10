@@ -1,6 +1,6 @@
 config-version = "2.7"
 bind = "0.0.0.0:25566"
-motd = "§b小钠服务器 §7· §f请先登录"
+motd = "<aqua>小钠服务器 <gray>· <white>请先登录"
 show-max-players = 100
 online-mode = false
 force-key-authentication = false
