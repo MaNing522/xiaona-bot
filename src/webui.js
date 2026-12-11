@@ -705,9 +705,34 @@ function trialClientId(req, res) {
   return id;
 }
 
+/**
+ * 纯 HTML 模式：默认开启，网页只保留结构，不再下发 CSS。
+ * 源文件里的 <style> / CSS 文件都保留，设置 XIAONA_PURE_HTML=0 即可恢复原样式。
+ */
+const PURE_HTML = String(process.env.XIAONA_PURE_HTML ?? '1') !== '0';
+
+/**
+ * 去掉 <style>、样式表 <link> 和绝大多数 style=""。
+ * 只保留 display:none —— 页面里的显隐切换脚本直接读 style.display，
+ * 全删会让首次点击的展开/收起方向反掉。
+ */
+function pureHtml(html) {
+  if (!PURE_HTML || html == null) return html;
+  let out = Buffer.isBuffer(html) ? html.toString('utf8') : String(html);
+  out = out.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  out = out.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>/gi, '');
+  out = out.replace(/\sstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (_m, _q, dq, sq) => {
+    const css = String(dq ?? sq ?? '').trim();
+    if (/(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/i.test(css)) return ' style="display:none"';
+    return '';
+  });
+  out = out.replace(/\sstyle\s*=\s*[^"'\s>][^\s>]*/gi, '');
+  return out;
+}
+
 function sendHtml(res, code, html) {
   res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(html);
+  res.end(pureHtml(html));
 }
 
 /** 静态文件 Content-Type（网页 QQ 的编译产物只有这几种） */
@@ -746,6 +771,10 @@ function serveSsqqFile(res, pathname) {
   const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
   // 编译产物文件名带 hash，可以长缓存；index.html 不快照，保证升级后立刻拿到新入口
   const cache = file.endsWith('index.html') ? 'no-store' : 'public, max-age=604800';
+  if (file.endsWith('.html')) {
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
+    return res.end(pureHtml(fs.readFileSync(file)));
+  }
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
   fs.createReadStream(file).pipe(res);
 }
@@ -2529,8 +2558,7 @@ async function route(req, res, url) {
       return res.end();
     }
     if (!fs.existsSync(WEB_DIR)) return sendJSON(res, 500, { error: '缺少 web/index.html' });
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end(fs.readFileSync(WEB_DIR));
+    return sendHtml(res, 200, fs.readFileSync(WEB_DIR));
   }
 
   // 旧地址兼容：/index.html 直接跳控制面板
