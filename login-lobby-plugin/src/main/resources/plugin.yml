@@ -1,6 +1,6 @@
 name: LoginLobby
-version: '1.0.0'
+version: '1.0.1'
 main: com.xiaona.lobby.LoginLobby
 api-version: '1.21'
 depend: [PluxLogin]
-description: 登录服虚空旁观 + 登录 5 秒后送主服
+description: 登录服虚空生存 + 互相隐藏 + 下界之星进服 + 赞赏码地图

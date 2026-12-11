@@ -1,51 +1,101 @@
 package com.xiaona.lobby;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
+import org.bukkit.Difficulty;
 import org.bukkit.GameMode;
+import org.bukkit.GameRule;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.MapMeta;
+import org.bukkit.map.MapCanvas;
+import org.bukkit.map.MapPalette;
+import org.bukkit.map.MapRenderer;
+import org.bukkit.map.MapView;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.io.File;
-import java.io.FileWriter;
-import java.lang.reflect.Method;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-
 /**
  * 登录服：
- * - 玩家进服固定旁观、停在虚空出生点，世界边境 8 区块（128 格）
- * - 等 PluxLogin 会话 isLoggedIn，成功后再等 5 秒，通过 BungeeCord 插件消息送到主服
- * - 首次启动自动把 AuthMe 的 authme.db 导入 PluxLogin（小钠插件不在登录服）
+ * - 玩家固定生存模式站在 0,0 虚空平台，反复拉回出生点
+ * - 每个玩家互相隐藏，看不到彼此
+ * - 快捷栏第 3 格下界之星：右键或背包点击进入主服（登录满 5 秒后可用）
+ * - 快捷栏第 7 格地图画：赞赏码
  */
 public final class LoginLobby extends JavaPlugin implements Listener {
+    private static final long READY_MILLIS = 5000L;
     private final Map<UUID, Long> loggedAt = new HashMap<>();
+    private final Set<UUID> ready = new HashSet<>();
     private World world;
+    private byte[] donatePixels;
 
     @Override
     public void onEnable() {
         world = Bukkit.getWorlds().get(0);
-        world.setSpawnLocation(0, 100, 0);
+        world.setSpawnLocation(0, 101, 0);
+        world.setDifficulty(Difficulty.PEACEFUL);
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
+        world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+        world.setGameRule(GameRule.KEEP_INVENTORY, true);
+        world.setTime(6000);
+        world.setStorm(false);
         WorldBorder border = world.getWorldBorder();
         border.setCenter(0, 0);
         border.setSize(128);
         border.setDamageAmount(0);
         border.setWarningDistance(0);
+        buildPlatform();
+        donatePixels = loadDonateImage();
         Bukkit.getPluginManager().registerEvents(this, this);
-        Bukkit.getScheduler().runTaskTimer(this, this::tick, 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(this, this::tick, 20L, 10L);
         Bukkit.getScheduler().runTaskLater(this, this::importAuthMe, 200L);
+    }
+
+    private void buildPlatform() {
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                world.getBlockAt(x, 100, z).setType(Material.BARRIER, false);
+            }
+        }
     }
 
     @EventHandler
@@ -57,31 +107,109 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         loggedAt.remove(e.getPlayer().getUniqueId());
+        ready.remove(e.getPlayer().getUniqueId());
+    }
+
+    @EventHandler
+    public void onRespawn(PlayerRespawnEvent e) {
+        enterLimbo(e.getPlayer());
     }
 
     private void enterLimbo(Player p) {
-        if (p.getGameMode() != GameMode.SPECTATOR) p.setGameMode(GameMode.SPECTATOR);
-        p.setAllowFlight(true);
-        p.setFlying(true);
+        if (p.getGameMode() != GameMode.SURVIVAL) p.setGameMode(GameMode.SURVIVAL);
+        p.setAllowFlight(false);
+        p.setFlying(false);
         p.setInvulnerable(true);
         p.setCollidable(false);
-        Location loc = new Location(world, 0.5, 100.5, 0.5);
-        p.teleport(loc);
+        p.setFallDistance(0);
+        p.setFireTicks(0);
+        p.setFoodLevel(20);
+        p.setSaturation(20);
+        p.teleport(spawn());
+        giveItems(p);
+        isolate(p);
+    }
+
+    private Location spawn() {
+        return new Location(world, 0.5, 101.0, 0.5, 0f, 0f);
+    }
+
+    private void isolate(Player p) {
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (other.equals(p)) continue;
+            p.hidePlayer(this, other);
+            other.hidePlayer(this, p);
+        }
+    }
+
+    private void giveItems(Player p) {
+        p.getInventory().clear();
+        p.getInventory().setArmorContents(new ItemStack[4]);
+        p.getInventory().setItemInOffHand(null);
+
+        ItemStack star = new ItemStack(Material.NETHER_STAR);
+        ItemMeta starMeta = star.getItemMeta();
+        starMeta.displayName(Component.text("点击进入游戏", NamedTextColor.AQUA));
+        starMeta.lore(List.of(
+                Component.text("右键或点击本物品进入主服", NamedTextColor.GRAY),
+                Component.text("登录满 5 秒后可用", NamedTextColor.DARK_GRAY)));
+        star.setItemMeta(starMeta);
+        p.getInventory().setItem(2, star);
+
+        ItemStack map = createDonateMap();
+        p.getInventory().setItem(6, map);
+        p.getInventory().setHeldItemSlot(0);
+    }
+
+    private ItemStack createDonateMap() {
+        MapView view = Bukkit.createMap(world);
+        for (MapRenderer renderer : new java.util.ArrayList<>(view.getRenderers())) {
+            view.removeRenderer(renderer);
+        }
+        view.addRenderer(new ImageRenderer(donatePixels));
+
+        ItemStack item = new ItemStack(Material.FILLED_MAP);
+        MapMeta meta = (MapMeta) item.getItemMeta();
+        meta.setMapView(view);
+        meta.displayName(Component.text("赞赏码", NamedTextColor.GOLD));
+        meta.lore(List.of(Component.text("感谢投喂", NamedTextColor.GRAY)));
+        item.setItemMeta(meta);
+        return item;
     }
 
     private void tick() {
-        for (Player p : Bukkit.getOnlinePlayers()) {
+        long now = System.currentTimeMillis();
+        for (Player p : world.getPlayers()) {
+            keepStill(p);
             if (!isLoggedIn(p)) {
                 loggedAt.remove(p.getUniqueId());
-                if (p.getGameMode() != GameMode.SPECTATOR) enterLimbo(p);
+                ready.remove(p.getUniqueId());
                 continue;
             }
-            long now = System.currentTimeMillis();
             long at = loggedAt.computeIfAbsent(p.getUniqueId(), k -> now);
-            if (now - at >= 5000L) {
-                loggedAt.remove(p.getUniqueId());
-                sendToMain(p);
+            long left = READY_MILLIS - (now - at);
+            if (left > 0) {
+                p.sendActionBar(Component.text("登录成功，" + ((left + 999) / 1000) + " 秒后点击下界之星进入",
+                        NamedTextColor.YELLOW));
+                continue;
             }
+            if (ready.add(p.getUniqueId())) {
+                p.showTitle(Title.title(
+                        Component.text("登录成功", NamedTextColor.GREEN),
+                        Component.text("点击下界之星进入主服", NamedTextColor.GRAY)));
+            }
+            p.sendActionBar(Component.text("点击快捷栏第 3 格的下界之星进入主服", NamedTextColor.AQUA));
+        }
+    }
+
+    private void keepStill(Player p) {
+        if (!p.getWorld().equals(world)) return;
+        p.setFallDistance(0f);
+        p.setFireTicks(0);
+        if (p.getLocation().distanceSquared(spawn()) > 0.25
+                || p.getLocation().getBlockY() < 100
+                || p.getLocation().getBlockY() > 110) {
+            p.teleport(spawn());
         }
     }
 
@@ -98,6 +226,63 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         }
     }
 
+    private void enterGame(Player p) {
+        if (!isLoggedIn(p)) {
+            p.sendMessage(Component.text("请先登录：/login 或 /register", NamedTextColor.RED));
+            return;
+        }
+        Long at = loggedAt.get(p.getUniqueId());
+        if (at == null || System.currentTimeMillis() - at < READY_MILLIS) {
+            p.sendMessage(Component.text("登录成功，请等待 5 秒后再点击。", NamedTextColor.YELLOW));
+            return;
+        }
+        sendToMain(p);
+    }
+
+    private boolean isStar(ItemStack item) {
+        return item != null && item.getType() == Material.NETHER_STAR;
+    }
+
+    @EventHandler
+    public void onInteract(PlayerInteractEvent e) {
+        Player p = e.getPlayer();
+        if (!p.getWorld().equals(world)) return;
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        if (isStar(e.getItem())) {
+            e.setCancelled(true);
+            if (e.getAction() == Action.RIGHT_CLICK_AIR || e.getAction() == Action.RIGHT_CLICK_BLOCK) {
+                enterGame(p);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent e) {
+        if (!(e.getWhoClicked() instanceof Player p) || !p.getWorld().equals(world)) return;
+        ItemStack current = e.getCurrentItem();
+        e.setCancelled(true);
+        if (isStar(current)) {
+            enterGame(p);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent e) {
+        if (e.getWhoClicked() instanceof Player p && p.getWorld().equals(world)) {
+            e.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onDrop(PlayerDropItemEvent e) {
+        if (e.getPlayer().getWorld().equals(world)) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onSwap(PlayerSwapHandItemsEvent e) {
+        if (e.getPlayer().getWorld().equals(world)) e.setCancelled(true);
+    }
+
     private void sendToMain(Player p) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -108,6 +293,47 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             getLogger().info("送 " + p.getName() + " 去主服");
         } catch (Throwable t) {
             getLogger().warning("送 " + p.getName() + " 失败：" + t.getMessage());
+        }
+    }
+
+    private byte[] loadDonateImage() {
+        byte[] pixels = new byte[128 * 128];
+        try (InputStream in = getResource("donate.png")) {
+            if (in == null) return pixels;
+            BufferedImage source = ImageIO.read(in);
+            if (source == null) return pixels;
+            BufferedImage scaled = new BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = scaled.createGraphics();
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, 128, 128);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(source, 0, 0, 128, 128, null);
+            g.dispose();
+            for (int y = 0; y < 128; y++) {
+                for (int x = 0; x < 128; x++) {
+                    pixels[y * 128 + x] = MapPalette.matchColor(new Color(scaled.getRGB(x, y)));
+                }
+            }
+        } catch (Throwable t) {
+            getLogger().warning("赞赏码图片加载失败：" + t.getMessage());
+        }
+        return pixels;
+    }
+
+    private static final class ImageRenderer extends MapRenderer {
+        private final byte[] pixels;
+
+        private ImageRenderer(byte[] pixels) {
+            this.pixels = pixels;
+        }
+
+        @Override
+        public void render(MapView map, MapCanvas canvas, Player player) {
+            for (int y = 0; y < 128; y++) {
+                for (int x = 0; x < 128; x++) {
+                    canvas.setPixel(x, y, pixels[y * 128 + x]);
+                }
+            }
         }
     }
 
