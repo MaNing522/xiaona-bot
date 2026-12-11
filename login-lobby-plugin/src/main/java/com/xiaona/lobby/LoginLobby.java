@@ -10,10 +10,8 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.InputStream;
 import java.lang.reflect.Method;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -57,12 +55,10 @@ import org.bukkit.plugin.java.JavaPlugin;
  * 登录服：
  * - 玩家固定生存模式站在 0,0 虚空平台，反复拉回出生点
  * - 每个玩家互相隐藏，看不到彼此
- * - 快捷栏第 3 格下界之星：右键或背包点击进入主服（登录满 5 秒后可用）
+ * - 快捷栏第 3 格下界之星：右键或背包点击进入主服
  * - 快捷栏第 7 格地图画：赞赏码
  */
 public final class LoginLobby extends JavaPlugin implements Listener {
-    private static final long READY_MILLIS = 5000L;
-    private final Map<UUID, Long> loggedAt = new HashMap<>();
     private final Set<UUID> ready = new HashSet<>();
     private World world;
     private byte[] donatePixels;
@@ -106,7 +102,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
-        loggedAt.remove(e.getPlayer().getUniqueId());
         ready.remove(e.getPlayer().getUniqueId());
     }
 
@@ -151,8 +146,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         ItemMeta starMeta = star.getItemMeta();
         starMeta.displayName(Component.text("点击进入游戏", NamedTextColor.AQUA));
         starMeta.lore(List.of(
-                Component.text("右键或点击本物品进入主服", NamedTextColor.GRAY),
-                Component.text("登录满 5 秒后可用", NamedTextColor.DARK_GRAY)));
+                Component.text("右键或点击本物品进入主服", NamedTextColor.GRAY)));
         star.setItemMeta(starMeta);
         p.getInventory().setItem(2, star);
 
@@ -178,19 +172,10 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     }
 
     private void tick() {
-        long now = System.currentTimeMillis();
         for (Player p : world.getPlayers()) {
             keepStill(p);
             if (!isLoggedIn(p)) {
-                loggedAt.remove(p.getUniqueId());
                 ready.remove(p.getUniqueId());
-                continue;
-            }
-            long at = loggedAt.computeIfAbsent(p.getUniqueId(), k -> now);
-            long left = READY_MILLIS - (now - at);
-            if (left > 0) {
-                p.sendActionBar(Component.text("登录成功，" + ((left + 999) / 1000) + " 秒后点击下界之星进入",
-                        NamedTextColor.YELLOW));
                 continue;
             }
             if (ready.add(p.getUniqueId())) {
@@ -229,11 +214,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     private void enterGame(Player p) {
         if (!isLoggedIn(p)) {
             p.sendMessage(Component.text("请先登录：/login 或 /register", NamedTextColor.RED));
-            return;
-        }
-        Long at = loggedAt.get(p.getUniqueId());
-        if (at == null || System.currentTimeMillis() - at < READY_MILLIS) {
-            p.sendMessage(Component.text("登录成功，请等待 5 秒后再点击。", NamedTextColor.YELLOW));
             return;
         }
         sendToMain(p);
