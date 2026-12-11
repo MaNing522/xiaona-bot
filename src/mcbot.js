@@ -47,16 +47,16 @@ export function formatStatus(st) {
   const addr = srv.host ? `${srv.host}:${srv.port}` : '未指定';
   if (!st.spawned) {
     if (st.kick && st.kick.reason) {
-      return `❌ 当前不在线：被服务器踢出（原因：${st.kick.reason}）。已经停止自动重连，别自己再 mcbot_join，先把这件事告诉用户。`;
+      return `当前不在线：被服务器踢出（原因：${st.kick.reason}）。已经停止自动重连，别自己再 mcbot_join，先把这件事告诉用户。`;
     }
-    if (srv.wantConnect && st.connected) return `❌ 还不算在线：正在进入 ${addr}（已连上，等待出生）`;
-    if (srv.wantConnect) return `❌ 当前不在线：正在连接 ${addr}（认证：${st.auth || '未知'}）`;
-    return '❌ 当前不在线（不在任何服务器里）；要进服再用 mcbot_join。';
+    if (srv.wantConnect && st.connected) return `还不算在线：正在进入 ${addr}（已连上，等待出生）`;
+    if (srv.wantConnect) return `当前不在线：正在连接 ${addr}（认证：${st.auth || '未知'}）`;
+    return '当前不在线（不在任何服务器里）；要进服再用 mcbot_join。';
   }
   const lines = [];
-  lines.push(`✅ 当前在线：${addr}（已经进服了，不用再 join）`);
+  lines.push(`当前在线：${addr}（已经进服了，不用再 join）`);
   if (st.auth === 'pending') {
-    lines.push('⚠️ 登录插件状态：认证中（还不能执行任务）；一直卡住就用 mcbot_hud 看服务器提示');
+    lines.push('登录插件状态：认证中（还不能执行任务）；一直卡住就用 mcbot_hud 看服务器提示');
   }
   lines.push(`坐标：${st.pos.x}, ${st.pos.y}, ${st.pos.z}${st.gamemode ? `（${st.gamemode}）` : ''}`);
   lines.push(`血量：${st.health ?? '?'}　饥饿：${st.food ?? '?'}　鞘翅：${st.elytraFlying ? '飞行中' : '未飞'}`);

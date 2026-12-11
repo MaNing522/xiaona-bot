@@ -387,7 +387,7 @@ function submitAiJob(ckey, job) {
     s.inbox.push(job);
     if (!s.running) {
         s.running = true;
-        runAiSession(s).catch((e) => logger.error('❌ AI 会话异常:', briefApiErr(e)));
+        runAiSession(s).catch((e) => logger.error('AI 会话异常:', briefApiErr(e)));
     }
 }
 
@@ -399,7 +399,7 @@ async function runAiSession(s) {
             await runAiTurn(s, job);
         }
     } catch (e) {
-        logger.error('❌ AI 会话异常:', briefApiErr(e));
+        logger.error('AI 会话异常:', briefApiErr(e));
         restartAfterUpdateIfNeeded();
     } finally {
         s.running = false;
@@ -436,9 +436,9 @@ async function runAiTurn(s, job) {
         });
         if (!ticket.ok) {
             if (ticket.reason === 'penalty') return; // 静默丢弃：不跟刷屏的人对话
-            if (ticket.reason === 'day') await sendReply(job.event, '📅 今天聊得够多啦，明天再来找我吧～');
-            else if (ticket.reason === 'hour') await sendReply(job.event, '⏳ 说得有点快啦，歇一会儿再来～');
-            else await sendReply(job.event, '⏳ 现在找我的人有点多，稍等一下再发～');
+            if (ticket.reason === 'day') await sendReply(job.event, '今天聊得够多啦，明天再来找我吧～');
+            else if (ticket.reason === 'hour') await sendReply(job.event, '说得有点快啦，歇一会儿再来～');
+            else await sendReply(job.event, '现在找我的人有点多，稍等一下再发～');
             return;
         }
         if (ac.signal.aborted) return; // 排队期间已被「闭嘴」打断
@@ -480,9 +480,9 @@ async function runAiTurn(s, job) {
             // 合并进来但还没处理的消息放回收件箱，下一轮继续；卡住提示只发一次
             for (let i = steered.length - 1; i >= 0; i -= 1) s.inbox.unshift(steered[i]);
             for (let i = jobs.length - 1; i >= 1; i -= 1) s.inbox.unshift(jobs[i]);
-            sendReply(job.event, '⏳ 刚刚那条我想太久卡住了，先跳过啦，你再发一次吧～').catch(() => {});
+            sendReply(job.event, '刚刚那条我想太久卡住了，先跳过啦，你再发一次吧～').catch(() => {});
         } else {
-            logger.error('❌ 处理异常:', briefApiErr(e));
+            logger.error('处理异常:', briefApiErr(e));
         }
         restartAfterUpdateIfNeeded();
     } finally {
@@ -537,13 +537,13 @@ function getSystemPrompt({ role = 'guest', caps = {} } = {}) {
             const text = fs.readFileSync(PROMPT_PATH, 'utf-8');
             if (text.trim()) {
                 logger.info(promptCache.text
-                    ? `🔄 提示词已热更新（${text.length} 字符），下一条消息就生效`
-                    : `📝 已加载提示词（${text.length} 字符）`);
+                    ? `提示词已热更新（${text.length} 字符），下一条消息就生效`
+                    : `已加载提示词（${text.length} 字符）`);
                 promptCache = { mtimeMs: st.mtimeMs, text };
             }
         }
     } catch (e) {
-        if (!promptCache.text) logger.error('❌ 读取提示词失败（prompt.txt 在不在？）:', e.message);
+        if (!promptCache.text) logger.error('读取提示词失败（prompt.txt 在不在？）:', e.message);
     }
     // 运行时信息（服务器地址、桥接群）从 .env 取，交给程序侧提示词拼接，不写进 prompt.txt
     const toolPrompt = buildToolPrompt({
@@ -842,10 +842,10 @@ async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = fals
         ctx,
         signal,
         steer,
-        onTool: (name, args) => { logger.info(`🛠️ 工具调用 ${name} ${JSON.stringify(args)}`); },
+        onTool: (name, args) => { logger.info(`工具调用 ${name} ${JSON.stringify(args)}`); },
         // 工具回给模型的内容也打进日志（截断，避免一屏几十行）
         onToolResult: (name, text, ok) => {
-            logger.info(`🛠️ 工具结果 ${name}${ok ? '' : '（失败）'}：${clipLog(text)}`);
+            logger.info(`工具结果 ${name}${ok ? '' : '（失败）'}：${clipLog(text)}`);
         },
     });
 
@@ -1343,7 +1343,7 @@ function sanitizeOutgoing(text) {
             out = out.replace(re, to);
         }
     }
-    if (hit) logger.info('🛡️ 发送前把真实脏字换成了谐音');
+    if (hit) logger.info('发送前把真实脏字换成了谐音');
     return out;
 }
 
@@ -1359,7 +1359,7 @@ async function sendReply(event, message, wantVoice = false, withAt = false) {
         const t = typeof message === 'string' ? sanitizeOutgoing(message) : String(message ?? '');
         if (t) {
             event.__replySink.push(t);
-            logger.info(`📤 游戏内回复：${clipLog(t, 200)}`);
+            logger.info(`游戏内回复：${clipLog(t, 200)}`);
         }
         return [];
     }
@@ -1375,7 +1375,7 @@ async function sendReplyNow(event, message, wantVoice = false, withAt = false) {
 
     // 已判定被禁言的群：直接静默跳过，不再尝试发送（避免连环报错）
     if (gidKey && mutedGroups.has(gidKey)) {
-        logger.info(`🔇 群 ${gidKey} 处于禁言中，已跳过发送。`);
+        logger.info(`群 ${gidKey} 处于禁言中，已跳过发送。`);
         return [];
     }
 
@@ -1391,7 +1391,7 @@ async function sendReplyNow(event, message, wantVoice = false, withAt = false) {
             // 记下这条是我自己发的，供 #撤回 定位（只撤自己的，不碰别人的消息）
             recordBotMsg(convKey(event), mid);
             // 发出去了什么也写进日志（图片/语音用占位符）
-            logger.info(`📤 发送${gidKey ? `群${gidKey}` : `私聊${event.user_id}`}：${sentPreview(segments)}`);
+            logger.info(`发送${gidKey ? `群${gidKey}` : `私聊${event.user_id}`}：${sentPreview(segments)}`);
             // 发送成功说明未被禁言，解除标记
             if (gidKey) mutedGroups.delete(gidKey);
             return mid === undefined || mid === null ? '' : mid;
@@ -1399,7 +1399,7 @@ async function sendReplyNow(event, message, wantVoice = false, withAt = false) {
             // 被禁言/无权限等：标记该群，避免后续消息反复报错
             if (gidKey && /禁言|muted|ban|不可发送|没权限|群已冻结/i.test(e.message)) {
                 mutedGroups.add(gidKey);
-                logger.info(`🔇 群 ${gidKey} 被禁言或不可发言，已停止发送:`, e.message.slice(0, 100));
+                logger.info(`群 ${gidKey} 被禁言或不可发言，已停止发送:`, e.message.slice(0, 100));
                 return '';
             }
             throw e;
@@ -1413,11 +1413,11 @@ async function sendReplyNow(event, message, wantVoice = false, withAt = false) {
             const voicePath = await textToSpeech(message);
             const vid = await doSend([segRecord(voicePath)]);
             cleanVoiceCache(50);
-            logger.info(`🎵 语音已发送：${sentPreview(message)}`);
+            logger.info(`语音已发送：${sentPreview(message)}`);
             return vid ? [vid] : [];
         } catch (err) {
             logger.error('语音发送失败，降级为文本:', err.message);
-            message = '⚠️ 语音生成失败，转为文字：\n' + message;
+            message = '语音生成失败，转为文字：\n' + message;
         }
     }
 
@@ -1504,7 +1504,7 @@ function recallFailText(e) {
  */
 async function handleRecall(event, arg, roleName) {
     if (roleName !== 'owner' && roleName !== 'master' && roleName !== 'admin') {
-        return sendReply(event, '❌ 无权限（需主人/管理员）。');
+        return sendReply(event, '无权限（需主人/管理员）。');
     }
     // 游戏内触发时 __convKey 是 'mc:<玩家名>'（记忆用），但消息其实是发在桥接群里，
     // 所以要先看 __bridgeConvKey，否则取不到任何"我发过的消息"
@@ -1529,14 +1529,14 @@ async function handleRecall(event, arg, roleName) {
                 const m = await callApi('get_msg', { message_id: /^\d+$/.test(quotedId) ? Number(quotedId) : quotedId });
                 mine = String((m && m.sender && m.sender.user_id) || '') === String(event.self_id || botId);
             } catch { /* 查不到就按"不是我发的"处理 */ }
-            if (!mine) return sendReply(event, '❌ 只能撤回我自己发的消息。');
+            if (!mine) return sendReply(event, '只能撤回我自己发的消息。');
             targets = [{ id: quotedId }];
         }
     } else {
-        if (!list.length) return sendReply(event, '❌ 最近没有我发的消息可撤回。');
+        if (!list.length) return sendReply(event, '最近没有我发的消息可撤回。');
         targets = list.slice(-n);
     }
-    if (!targets.length) return sendReply(event, '❌ 没有可撤回的消息。');
+    if (!targets.length) return sendReply(event, '没有可撤回的消息。');
 
     const deleted = new Set();
     let failMsg = '';
@@ -1555,9 +1555,9 @@ async function handleRecall(event, arg, roleName) {
     // 撤掉的从记录里清掉，避免下次又去撤同一条
     if (deleted.size) botSentMsgs.set(key, (botSentMsgs.get(key) || []).filter((x) => !deleted.has(String(x.id))));
 
-    if (!deleted.size) return sendReply(event, `❌ 撤回失败：${failMsg || '未知原因'}\n（QQ 只允许撤回一定时限内的消息）`);
-    if (failMsg) return sendReply(event, `⚠️ 已撤回 ${deleted.size} 条，${targets.length - deleted.size} 条失败：${failMsg}`);
-    return sendReply(event, `✅ 已撤回 ${deleted.size} 条消息。`);
+    if (!deleted.size) return sendReply(event, `撤回失败：${failMsg || '未知原因'}\n（QQ 只允许撤回一定时限内的消息）`);
+    if (failMsg) return sendReply(event, `已撤回 ${deleted.size} 条，${targets.length - deleted.size} 条失败：${failMsg}`);
+    return sendReply(event, `已撤回 ${deleted.size} 条消息。`);
 }
 
 // ---------- 会话元数据（按参考项目格式注入 prompt） ----------
@@ -1865,10 +1865,10 @@ async function fetchLatest() {
 /** agent 工具：只看有没有更新、更新了什么（fetch 后对比 FETCH_HEAD，不动代码、不重启） */
 async function checkForUpdates() {
     const f = await fetchLatest();
-    if (!f.ok) return '❌ 查询远端失败（GitHub 直连和镜像都不通）：\n' + f.err.slice(0, 300);
+    if (!f.ok) return '查询远端失败（GitHub 直连和镜像都不通）：\n' + f.err.slice(0, 300);
     const head = await runGit(['rev-parse', '--short', 'HEAD']);
     const remote = await runGit(['rev-parse', '--short', 'FETCH_HEAD']);
-    if (remote.out === head.out) return `✅ 已是最新（${head.out}），没有新提交。`;
+    if (remote.out === head.out) return `已是最新（${head.out}），没有新提交。`;
     const count = await runGit(['rev-list', '--count', 'HEAD..FETCH_HEAD']);
     const log = await runGit(['log', '--oneline', 'HEAD..FETCH_HEAD']);
     const list = log.out.split('\n').filter(Boolean).slice(0, 8).join('\n');
@@ -1879,13 +1879,13 @@ async function checkForUpdates() {
 /** #更新 / agent 工具共用：拉代码 + 补依赖，返回结果（不重启，重启由调用方决定） */
 async function fetchAndApplyUpdate() {
     const before = await runGit(['rev-parse', '--short', 'HEAD']);
-    if (!before.ok) return { ok: false, message: '❌ 当前目录不是 git 仓库或 git 不可用：' + before.err.slice(0, 200) };
+    if (!before.ok) return { ok: false, message: '当前目录不是 git 仓库或 git 不可用：' + before.err.slice(0, 200) };
     const oldHead = before.out;
 
     const f = await fetchLatest();
     const used = f.used || '';
     if (!f.ok) {
-        return { ok: false, message: '❌ GitHub 直连和所有镜像都拉取失败，最后一次报错：\n' + String(f.err).slice(0, 300) };
+        return { ok: false, message: 'GitHub 直连和所有镜像都拉取失败，最后一次报错：\n' + String(f.err).slice(0, 300) };
     }
     logger.info(`[更新] 拉取成功，源：${used}`);
 
@@ -1902,7 +1902,7 @@ async function fetchAndApplyUpdate() {
     const merge = await runGit(['merge', '--ff-only', 'FETCH_HEAD']);
     if (!merge.ok) {
         if (stashed) await runGit(['stash', 'pop']);
-        return { ok: false, message: '❌ 拉到了更新但合并失败（服务器上有冲突的本地改动）：\n' + merge.out.slice(0, 300) };
+        return { ok: false, message: '拉到了更新但合并失败（服务器上有冲突的本地改动）：\n' + merge.out.slice(0, 300) };
     }
 
     // 恢复本地改动（config.json 之类）；有冲突就停下，别带着冲突标记重启
@@ -1912,7 +1912,7 @@ async function fetchAndApplyUpdate() {
             return {
                 ok: false,
                 updated: true,
-                message: '⚠️ 代码已更新，但恢复本地改动时冲突了（改动已留在 git stash，没有丢）：\n'
+                message: '代码已更新，但恢复本地改动时冲突了（改动已留在 git stash，没有丢）：\n'
                     + (pop.out || pop.err).slice(0, 300)
                     + '\n处理办法：在服务器上 git stash list / git stash pop 手动合并',
             };
@@ -1921,7 +1921,7 @@ async function fetchAndApplyUpdate() {
     }
     const after = await runGit(['rev-parse', '--short', 'HEAD']);
     const newHead = after.out;
-    if (newHead === oldHead) return { ok: true, updated: false, message: `✅ 已是最新（${newHead}）` };
+    if (newHead === oldHead) return { ok: true, updated: false, message: `已是最新（${newHead}）` };
 
     // package.json 变了就补装依赖，否则新代码可能起不来
     const changed = await runGit(['diff', '--name-only', oldHead, newHead]);
@@ -1933,7 +1933,7 @@ async function fetchAndApplyUpdate() {
                 (err, stdout, stderr) => resolve({ ok: !err, err: String(stderr || '').trim() }));
         });
         if (!npm.ok) {
-            return { ok: false, updated: true, message: `⚠️ 代码已更新到 ${newHead}，但依赖安装失败（先别重启）：\n` + npm.err.slice(0, 300) };
+            return { ok: false, updated: true, message: `代码已更新到 ${newHead}，但依赖安装失败（先别重启）：\n` + npm.err.slice(0, 300) };
         }
     }
 
@@ -1945,13 +1945,13 @@ async function fetchAndApplyUpdate() {
         oldHead,
         newHead,
         // 给 AI 的结果只说结论，提交明细写日志，别一股脑倒给用户
-        message: '✅ 更新完成，马上重启生效。',
+        message: '更新完成，马上重启生效。',
     };
 }
 
 /** #更新：拉最新代码 → 依赖有变化就补装 → 重启（所有者/主人可用） */
 async function doSelfUpdate(event, r) {
-    if (r !== 'owner' && r !== 'master') return sendReply(event, '❌ 只有所有者/主人可以拉取更新');
+    if (r !== 'owner' && r !== 'master') return sendReply(event, '只有所有者/主人可以拉取更新');
 
     await sendReply(event, '好，我去更新一下，稍等～');
     const res = await fetchAndApplyUpdate();
@@ -1969,37 +1969,37 @@ const leaveGroupPending = new Map();
 
 /** #退群：先问一次，确认后才真正退群（避免手滑把机器人踢出群） */
 async function requestLeaveGroup(event, r) {
-    if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '❌ 只有主人/管理员可以让小钠退群');
+    if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '只有主人/管理员可以让小钠退群');
     if (event.__replySink || String(convKey(event)).startsWith('mc:') || event.message_type !== 'group' || !event.group_id) {
-        return sendReply(event, '❌ #退群 只能在 QQ 群里用');
+        return sendReply(event, '#退群 只能在 QQ 群里用');
     }
     const gid = String(event.group_id);
     leaveGroupPending.set(gid, { uid: String(event.user_id), exp: Date.now() + 60 * 1000 });
-    return sendReply(event, `⚠️ 确认要让小钠退出本群（${gid}）吗？\n`
+    return sendReply(event, `确认要让小钠退出本群（${gid}）吗？\n`
         + '回复 #确认退群 执行（60 秒内有效），其他消息不会执行。');
 }
 
 /** #确认退群：只有发起人（或所有者）能确认，确认后发告别语再退出 */
 async function confirmLeaveGroup(event, r) {
-    if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '❌ 只有主人/管理员可以让小钠退群');
+    if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '只有主人/管理员可以让小钠退群');
     if (event.__replySink || String(convKey(event)).startsWith('mc:') || event.message_type !== 'group' || !event.group_id) {
-        return sendReply(event, '❌ #退群 只能在 QQ 群里用');
+        return sendReply(event, '#退群 只能在 QQ 群里用');
     }
     const gid = String(event.group_id);
     const p = leaveGroupPending.get(gid);
     if (!p || p.exp < Date.now()) {
         leaveGroupPending.delete(gid);
-        return sendReply(event, '⌛ 没有待确认的退群操作（或已超时），请重新发 #退群');
+        return sendReply(event, '没有待确认的退群操作（或已超时），请重新发 #退群');
     }
     if (p.uid !== String(event.user_id) && r !== 'owner') {
-        return sendReply(event, '❌ 只有发起 #退群 的人（或所有者）可以确认');
+        return sendReply(event, '只有发起 #退群 的人（或所有者）可以确认');
     }
     leaveGroupPending.delete(gid);
     try {
-        await sendReply(event, '👋 收到，小钠这就退群，有缘再见～');
+        await sendReply(event, '收到，小钠这就退群，有缘再见～');
         await callApi('set_group_leave', { group_id: Number(gid), is_dismiss: false });
     } catch (e) {
-        return sendReply(event, `❌ 退群失败：${e.message}`.slice(0, 200));
+        return sendReply(event, `退群失败：${e.message}`.slice(0, 200));
     }
 }
 
@@ -2025,7 +2025,7 @@ async function handleCommand(event, text) {
             if (Array.isArray(event.__replySink) || String(convKey(event)).startsWith('mc:')) {
                 return sendReply(event, '游戏里发不了图片，去 QQ 群里发「#赞助」就能收到赞赏码。');
             }
-            if (!fs.existsSync(ZAN_FILE)) return sendReply(event, '⚠️ 赞赏码还没配置好（缺 web/assets/zan.png）。');
+            if (!fs.existsSync(ZAN_FILE)) return sendReply(event, '赞赏码还没配置好（缺 web/assets/zan.png）。');
             return sendReply(event, [segImageB64(fs.readFileSync(ZAN_FILE))]);
         }
 
@@ -2037,15 +2037,15 @@ async function handleCommand(event, text) {
         // 贴吧模式：所有者指定一个人，之后这个人的每句话都会被反击；所有者/群主可制止
         case '/贴吧模式': {
             const k = convKey(event);
-            if (!chatCfg.isConvKey(k)) return sendReply(event, '❌ 贴吧模式只能在 QQ 群聊或私聊里用。');
+            if (!chatCfg.isConvKey(k)) return sendReply(event, '贴吧模式只能在 QQ 群聊或私聊里用。');
             const eff = chatCfg.getEffective(k);
             const wantsStop = /^(关|关闭|关掉|停|停止|停下|结束|off|false|0)$/i.test(arg)
                 || (!arg && !!eff.tiebaTarget);
             if (wantsStop) {
                 if (r !== 'owner' && !(await isGroupOwner(event))) {
-                    return sendReply(event, '❌ 只有所有者或群主可以停止贴吧模式。');
+                    return sendReply(event, '只有所有者或群主可以停止贴吧模式。');
                 }
-                if (!eff.tiebaTarget) return sendReply(event, 'ℹ️ 当前没有开启贴吧模式。');
+                if (!eff.tiebaTarget) return sendReply(event, '当前没有开启贴吧模式。');
                 chatCfg.set(k, { tieba: false, tiebaTarget: '' });
                 // 正在跑/排队的那一轮也停掉，避免停止后还补一句反击
                 const s = aiSessions.get(k);
@@ -2053,12 +2053,12 @@ async function handleCommand(event, text) {
                     s.inbox.length = 0;
                     if (s.abort) s.abort.abort(Object.assign(new Error('SHUTUP'), { name: 'ShutUp' }));
                 }
-                return sendReply(event, '🧊 贴吧模式已停止。');
+                return sendReply(event, '贴吧模式已停止。');
             }
-            if (r !== 'owner') return sendReply(event, '❌ 只有所有者可以指定贴吧模式的反击对象。');
+            if (r !== 'owner') return sendReply(event, '只有所有者可以指定贴吧模式的反击对象。');
             const target = atTargetsOf(event)[0] || (arg.match(/^@?(\d{5,14})$/) || [])[1] || '';
             if (!target) {
-                return sendReply(event, '❌ 用法：#贴吧模式 @某人\n开启后小钠会针对这个人的每条消息反击，直到你或群主发 #贴吧模式 关。');
+                return sendReply(event, '用法：#贴吧模式 @某人\n开启后小钠会针对这个人的每条消息反击，直到你或群主发 #贴吧模式 关。');
             }
             let name = target;
             try {
@@ -2066,11 +2066,11 @@ async function handleCommand(event, text) {
                 if (m && m.name) name = m.name;
             } catch { /* 查不到就用 QQ 号 */ }
             chatCfg.set(k, { tieba: true, tiebaTarget: target });
-            return sendReply(event, `🔥 贴吧模式已开启：目标 ${name}（QQ ${target}）。他每发一条消息我都会反击，直到你或群主发 #贴吧模式 关。`);
+            return sendReply(event, `贴吧模式已开启：目标 ${name}（QQ ${target}）。他每发一条消息我都会反击，直到你或群主发 #贴吧模式 关。`);
         }
 
         case '/mc':
-            if (!arg) return sendReply(event, '❌ 用法：#mc 服务器地址[:端口]，如 #mc play.example.com 或 #mc 1.2.3.4:25565');
+            if (!arg) return sendReply(event, '用法：#mc 服务器地址[:端口]，如 #mc play.example.com 或 #mc 1.2.3.4:25565');
             return doMc(event, arg);
 
         // ===== 群管理（仅群里可用，需主人/管理员） =====
@@ -2097,7 +2097,7 @@ async function handleCommand(event, text) {
 
         case '/解绑': {
             const r = unbindGame(uid, arg);
-            return sendReply(event, r.ok ? r.msg : `❌ ${r.error}`);
+            return sendReply(event, r.ok ? r.msg : `${r.error}`);
         }
 
         case '/我的绑定':
@@ -2105,18 +2105,18 @@ async function handleCommand(event, text) {
             return sendReply(event, listBindings(uid));
 
         case '/强制解绑': {
-            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '❌ 只有主人/管理员可以强制解绑');
+            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '只有主人/管理员可以强制解绑');
             const [q, gid] = arg.split(/\s+/).filter(Boolean);
-            if (!q) return sendReply(event, '❌ 用法：#强制解绑 <QQ号> [游戏ID]\n不带游戏ID则清空该QQ的全部绑定');
+            if (!q) return sendReply(event, '用法：#强制解绑 <QQ号> [游戏ID]\n不带游戏ID则清空该QQ的全部绑定');
             const fr = forceUnbind(q, gid);
-            return sendReply(event, fr.ok ? fr.msg : `❌ ${fr.error}`);
+            return sendReply(event, fr.ok ? fr.msg : `${fr.error}`);
         }
 
         case '/封禁': {
-            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '❌ 只有主人/管理员可以封禁');
+            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '只有主人/管理员可以封禁');
             const target = resolveTarget(event, arg);
             if (!target) {
-                return sendReply(event, '❌ 用法：#封禁 @或QQ号 [时间] [原因]\n'
+                return sendReply(event, '用法：#封禁 @或QQ号 [时间] [原因]\n'
                     + '时间支持 5y3d3h3m3s（年月日时分秒）或 n（永久），不填则永久；原因可留空\n'
                     + '例：#封禁 12345 5y3d3h3m3s 开挂 ｜ #封禁 114514 1h5s 骂人 ｜ #封禁 25656');
             }
@@ -2126,7 +2126,7 @@ async function handleCommand(event, text) {
             const timeArg = toks.shift() || '';
             const reason = toks.join(' ');
             const ab = banUser(target, timeArg, reason);
-            if (!ab.ok) return sendReply(event, `❌ ${ab.error}`);
+            if (!ab.ok) return sendReply(event, `${ab.error}`);
             const when = ab.permanent ? '永久' : humanDuration(ab.until - Date.now());
             // 封禁时解绑的游戏ID 逐个同步到服务器封禁名单（每个 ID 单独一次，失败能定位到具体ID）
             let synced = [];
@@ -2136,20 +2136,20 @@ async function handleCommand(event, text) {
                 synced = g.done;
                 notApplied = g.failed;
             }
-            return sendReply(event, `⛔ 已封禁 QQ ${target}（${when}）${ab.reason ? `｜原因：${ab.reason}` : ''}\n`
+            return sendReply(event, `已封禁 QQ ${target}（${when}）${ab.reason ? `｜原因：${ab.reason}` : ''}\n`
                 + (ab.ids.length ? `已解绑其名下账号：${ab.ids.join('、')}` : '该 QQ 名下没有绑定账号')
                 + (synced.length ? `\n已同步游戏内封禁：${synced.join('、')}` : '')
-                + (notApplied.length ? `\n⚠️ 未生效（服务器没写进封禁名单）：${notApplied.join('、')}` : '')
-                + (ab.ids.length && !isMcConnected() ? '\n⚠️ MC 服务器未连接，游戏内封禁未同步' : '')
+                + (notApplied.length ? `\n未生效（服务器没写进封禁名单）：${notApplied.join('、')}` : '')
+                + (ab.ids.length && !isMcConnected() ? '\nMC 服务器未连接，游戏内封禁未同步' : '')
                 + '\n封禁期间其无法再绑定游戏ID。');
         }
 
         case '/解封': {
-            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '❌ 只有主人/管理员可以解封');
+            if (r !== 'owner' && r !== 'master' && r !== 'admin') return sendReply(event, '只有主人/管理员可以解封');
             const target = resolveTarget(event, arg);
-            if (!target) return sendReply(event, '❌ 用法：#解封 @或QQ号\n解封后对方可重新 #绑定 游戏ID');
+            if (!target) return sendReply(event, '用法：#解封 @或QQ号\n解封后对方可重新 #绑定 游戏ID');
             const ub = unbanUser(target);
-            if (!ub.ok) return sendReply(event, `❌ ${ub.error}`);
+            if (!ub.ok) return sendReply(event, `${ub.error}`);
             let lifted = [];
             let left = [];
             let revoked = [];
@@ -2160,36 +2160,36 @@ async function handleCommand(event, text) {
                 left = g.failed;
                 revoked = g.revoked || [];
             }
-            return sendReply(event, `✅ 已解封 QQ ${target}。对方可重新 #绑定 游戏ID（被封时已解绑的账号不会自动恢复）。`
+            return sendReply(event, `已解封 QQ ${target}。对方可重新 #绑定 游戏ID（被封时已解绑的账号不会自动恢复）。`
                 + (lifted.length ? `\n已解除游戏内封禁：${lifted.join('、')}` : '')
                 + (revoked.length ? `\n（按惩罚ID撤销：${revoked.join('、')}）` : '')
-                + (left.length ? `\n⚠️ 以下未能解除（需在服务器/网页手动解封）：${left.join('、')}` : '')
+                + (left.length ? `\n以下未能解除（需在服务器/网页手动解封）：${left.join('、')}` : '')
                 + (!ub.ids || !ub.ids.length ? '\n提示：这条封禁记录没有保存当时解绑的游戏ID，游戏内封禁如有残留需手动解除。' : ''));
         }
 
         case '/绑定': {
             if (!canBindHere(event)) {
                 return sendReply(event, MC_BRIDGE_GROUP
-                    ? `❌ 绑定只能在桥接群（群号 ${MC_BRIDGE_GROUP}）里进行，其他群和私聊都不行。`
-                    : '❌ 绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
+                    ? `绑定只能在桥接群（群号 ${MC_BRIDGE_GROUP}）里进行，其他群和私聊都不行。`
+                    : '绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
             }
             if (!arg) {
-                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线，可以直接用游戏里的中文名（如 小明 / Steve）；绑定后即可进服，群里消息也会转发进游戏。每个QQ最多 ${limitOf(uid)} 个。`);
+                return sendReply(event, `用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线，可以直接用游戏里的中文名（如 小明 / Steve）；绑定后即可进服，群里消息也会转发进游戏。每个QQ最多 ${limitOf(uid)} 个。`);
             }
             const r = startBind(uid, arg);
-            if (!r.ok) return sendReply(event, `❌ ${r.error}`);
+            if (!r.ok) return sendReply(event, `${r.error}`);
             return sendReply(event, [
                 segImageB64(r.image),
-                segText(`🔐 请把图中 4 位数字发到群里（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
+                segText(`请把图中 4 位数字发到群里（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
                     + `绑定目标：${r.gameId}（第 ${r.count}/${limitOf(uid)} 个）`),
             ]);
         }
 
         // 管理员及以上给「低于自己权限的人」单独设置绑定上限（全局默认在 config.json / 网页里改）
         case '/绑定上限': {
-            if (r !== 'admin' && r !== 'master' && r !== 'owner') return sendReply(event, '❌ 仅管理员及以上可设置绑定上限。');
+            if (r !== 'admin' && r !== 'master' && r !== 'owner') return sendReply(event, '仅管理员及以上可设置绑定上限。');
             const t = resolveTarget(event, arg);
-            if (!t) return sendReply(event, '❌ 用法：#绑定上限 <@或QQ号> <数量>\n不填数量（或填 0）则清除该人的单独上限、回退全局默认。');
+            if (!t) return sendReply(event, '用法：#绑定上限 <@或QQ号> <数量>\n不填数量（或填 0）则清除该人的单独上限、回退全局默认。');
             const gate = perm.canManage(uid, t);
             if (!gate.ok) return sendReply(event, gate.msg);
             const nums = (arg.match(/\d+/g) || []).filter((n) => n !== String(t));
@@ -2227,16 +2227,16 @@ async function handleCommand(event, text) {
         case '/查询': {
             const target = arg.trim();
             if (!target) {
-                return sendReply(event, '❌ 用法：#查询 <玩家名>\n数据来自服务器的 Plan 插件（名字为 1-16 位中英文/数字/下划线）');
+                return sendReply(event, '用法：#查询 <玩家名>\n数据来自服务器的 Plan 插件（名字为 1-16 位中英文/数字/下划线）');
             }
             // 服务器没装 Plan 时 mod 会禁用 /bridge/player，这里先拦下，别让用户看到一长串接口错误
             if (!isPlanAvailable()) {
-                return sendReply(event, '❌ 服务器没有安装 Plan，玩家数据查询已禁用');
+                return sendReply(event, '服务器没有安装 Plan，玩家数据查询已禁用');
             }
             try {
                 return sendReply(event, formatPlanPlayer(target, await getPlanPlayer(target)));
             } catch (e) {
-                return sendReply(event, `❌ 查询失败：${e.message}`);
+                return sendReply(event, `查询失败：${e.message}`);
             }
         }
 
@@ -2252,7 +2252,7 @@ async function handleCommand(event, text) {
             return handleScheduler(event, cmd, arg, r);
 
         case '/授权': {
-            if (r === 'guest' || r === 'authorized') return sendReply(event, '❌ 仅管理员及以上可执行授权操作。');
+            if (r === 'guest' || r === 'authorized') return sendReply(event, '仅管理员及以上可执行授权操作。');
             if (!arg) {
                 const list = perm.listAuthorized();
                 const pend = perm.listPending();
@@ -2261,12 +2261,12 @@ async function handleCommand(event, text) {
                 const exAdmins = perm.listExtraAdmins();
                 const masters = [perm.getMaster2(), ...exOwners].filter(Boolean);
                 return sendReply(event,
-                    `👑 所有者: ${perm.getOwner() || '未设置'}\n`
-                    + `👑 主人(${masters.length}): ${masters.join('、') || '无'}\n`
-                    + `🛡️ 管理员(${exAdmins.length}): ${exAdmins.join('、') || '无'}\n`
-                    + `✅ 授权用户(${list.length}): ${list.join('、') || '无'}\n`
-                    + `🚫 黑名单(${bl.length}): ${bl.join('、') || '无'}\n`
-                    + `⏳ 待审批(${pend.length}): ${pend.join('、') || '无'}\n`
+                    `所有者: ${perm.getOwner() || '未设置'}\n`
+                    + `主人(${masters.length}): ${masters.join('、') || '无'}\n`
+                    + `管理员(${exAdmins.length}): ${exAdmins.join('、') || '无'}\n`
+                    + `授权用户(${list.length}): ${list.join('、') || '无'}\n`
+                    + `黑名单(${bl.length}): ${bl.join('、') || '无'}\n`
+                    + `待审批(${pend.length}): ${pend.join('、') || '无'}\n`
                     + '用法：#授权 <@或QQ号> [等级]（0主人/1管理员/2授权用户/3普通/4黑名单，默认2）\n'
                     + '管理员及以上可用；管理员只能设授权用户及以下，主人可设管理员；增删主人仅所有者。');
             }
@@ -2275,28 +2275,28 @@ async function handleCommand(event, text) {
             const last = parts[parts.length - 1];
             const level = (parts.length >= 2 && /^[0-4]$/.test(last)) ? Number(last) : 2;
             const t = resolveTarget(event, arg);
-            if (!t) return sendReply(event, '❌ 请 @对方 或提供 QQ 号。');
+            if (!t) return sendReply(event, '请 @对方 或提供 QQ 号。');
             const res = perm.setLevelBy(uid, t, level);
             if (res.ok && level === 2) inviteSendOwner(t, '已授权');
             return sendReply(event, res.msg);
         }
 
         case '/拒绝授权': {
-            if (!['owner', 'master'].includes(r)) return sendReply(event, '❌ 仅主人/所有者可执行授权操作。');
+            if (!['owner', 'master'].includes(r)) return sendReply(event, '仅主人/所有者可执行授权操作。');
             const t = resolveTarget(event, arg);
-            if (!t) return sendReply(event, '❌ 请 @对方 或提供 QQ 号。');
+            if (!t) return sendReply(event, '请 @对方 或提供 QQ 号。');
             return perm.rejectAuth(t)
-                ? (inviteSendOwner(t, '已拒绝'), sendReply(event, `❌ 已拒绝 QQ ${t} 的授权申请。`))
-                : sendReply(event, `❌ QQ ${t} 没有待审批的申请。`);
+                ? (inviteSendOwner(t, '已拒绝'), sendReply(event, `已拒绝 QQ ${t} 的授权申请。`))
+                : sendReply(event, `QQ ${t} 没有待审批的申请。`);
         }
 
         case '/取消授权': {
-            if (!['owner', 'master'].includes(r)) return sendReply(event, '❌ 仅主人/所有者可执行授权操作。');
+            if (!['owner', 'master'].includes(r)) return sendReply(event, '仅主人/所有者可执行授权操作。');
             const t = resolveTarget(event, arg);
-            if (!t) return sendReply(event, '❌ 请 @对方 或提供 QQ 号。');
+            if (!t) return sendReply(event, '请 @对方 或提供 QQ 号。');
             return perm.revoke(t)
-                ? sendReply(event, `🗑️ 已取消 QQ ${t} 的授权。`)
-                : sendReply(event, `❌ QQ ${t} 不在授权列表中。`);
+                ? sendReply(event, `已取消 QQ ${t} 的授权。`)
+                : sendReply(event, `QQ ${t} 不在授权列表中。`);
         }
 
         case '/记住':
@@ -2308,33 +2308,33 @@ async function handleCommand(event, text) {
         case '/clear': {
             const name = (event.sender && (event.sender.card || event.sender.nickname)) || '';
             clearMemory(memoryKeyOf(event, name));
-            return sendReply(event, '✅ 已清空关于你的记忆。');
+            return sendReply(event, '已清空关于你的记忆。');
         }
 
         case '/screenshot':
         case '/截图':
         case '/截屏':
-            if (!perm.hasPermission(uid)) return sendReply(event, `❌ 无权限（未授权）。发送 #申请授权 等待主人审批`);
+            if (!perm.hasPermission(uid)) return sendReply(event, `无权限（未授权）。发送 #申请授权 等待主人审批`);
             return doScreen(event);
 
         case '/shot':
-            if (!perm.hasPermission(uid)) return sendReply(event, `❌ 无权限（未授权）。发送 #申请授权 等待主人审批`);
-            if (!/^https?:\/\//i.test(arg)) return sendReply(event, '❌ 用法：#shot https://example.com');
+            if (!perm.hasPermission(uid)) return sendReply(event, `无权限（未授权）。发送 #申请授权 等待主人审批`);
+            if (!/^https?:\/\//i.test(arg)) return sendReply(event, '用法：#shot https://example.com');
             return doShot(event, arg);
 
         // 合成转发：授权用户及以上可用（普通用户先 #申请授权），一次只发一张卡片
         case '/聊天记录': {
-            if (r === 'guest') return sendReply(event, '❌ 未授权。发送 #申请授权 等待主人审批');
+            if (r === 'guest') return sendReply(event, '未授权。发送 #申请授权 等待主人审批');
             const gid = event.message_type === 'group' ? String(event.group_id) : '';
-            if (!gid) return sendReply(event, '❌ 合并转发只能发在群里');
-            if (!argRaw) return sendReply(event, `❌ 后面要跟内容${FORWARD_USAGE}`);
+            if (!gid) return sendReply(event, '合并转发只能发在群里');
+            if (!argRaw) return sendReply(event, `后面要跟内容${FORWARD_USAGE}`);
 
             const now = Date.now();
             const fcd = forwardCooldownOf(gid);
             const last = forwardSentAt.get(gid) || 0;
             if (now - last < fcd.cooldownMs) {
                 const left = Math.ceil((fcd.cooldownMs - (now - last)) / 1000);
-                return sendReply(event, `⏳ 刚发过一张，${left} 秒后再试`);
+                return sendReply(event, `刚发过一张，${left} 秒后再试`);
             }
 
             // @昵称 得先换成 QQ 号（卡片节点的 uin 必须是号码）。
@@ -2343,7 +2343,7 @@ async function handleCommand(event, text) {
             const resolveAt = (t) => (/^\d{5,14}$/.test(t) ? t : nameMap.get(t) || '');
             const { entries, errors } = parseForwardInput(argRaw, resolveAt);
             if (!entries.length) {
-                return sendReply(event, `❌ 没解析出可用内容\n${errors.join('\n')}${FORWARD_USAGE}`);
+                return sendReply(event, `没解析出可用内容\n${errors.join('\n')}${FORWARD_USAGE}`);
             }
 
             // 卡片左边显示的名字：查不到就退回号码，别留空；文案同样过敏感词
@@ -2361,13 +2361,13 @@ async function handleCommand(event, text) {
                 });
             } catch (e) {
                 logger.error('[合并转发] 发送失败:', e.message);
-                return sendReply(event, `❌ 发送失败：${e.message.slice(0, 80)}\n（也可能是当前 SnowLuma 不支持合并转发）`);
+                return sendReply(event, `发送失败：${e.message.slice(0, 80)}\n（也可能是当前 SnowLuma 不支持合并转发）`);
             }
 
             forwardSentAt.set(gid, Date.now());
             logger.info(`[合并转发] 群 ${gid} 已发出 ${entries.length} 条（操作者 ${uid}）`);
-            const skipped = errors.length ? `\n⚠️ 跳过 ${errors.length} 行：\n${errors.slice(0, 3).join('\n')}` : '';
-            return sendReply(event, `✅ 已发送合并转发（${entries.length} 条）${skipped}`);
+            const skipped = errors.length ? `\n跳过 ${errors.length} 行：\n${errors.slice(0, 3).join('\n')}` : '';
+            return sendReply(event, `已发送合并转发（${entries.length} 条）${skipped}`);
         }
 
         case '/换名':
@@ -2375,23 +2375,23 @@ async function handleCommand(event, text) {
             return handleProfile(event, cmd, arg, r);
 
         case '/接管':
-            if (!['owner', 'master'].includes(r)) return sendReply(event, '❌ 仅主人/所有者可执行该操作。');
+            if (!['owner', 'master'].includes(r)) return sendReply(event, '仅主人/所有者可执行该操作。');
             if (arg === 'auto' || arg === '人工' || arg === 'manual') {
                 setTakeoverMode(convKey(event), 'auto', uid);
-                return sendReply(event, '✅ 已恢复自动回复。');
+                return sendReply(event, '已恢复自动回复。');
             }
             if (arg === '混合' || arg === 'hybrid') {
                 setTakeoverMode(convKey(event), 'hybrid', uid);
-                return sendReply(event, '🔀 已切换为混合模式（AI 自动回复 + 人工可介入）。');
+                return sendReply(event, '已切换为混合模式（AI 自动回复 + 人工可介入）。');
             }
             setTakeoverMode(convKey(event), 'manual', uid);
-            return sendReply(event, '🤝 已人工接管本会话，自动回复已暂停。用 #恢复AI 恢复，或在面板上操作。');
+            return sendReply(event, '已人工接管本会话，自动回复已暂停。用 #恢复AI 恢复，或在面板上操作。');
 
         case '/恢复AI':
             // 接管是主人档专属，恢复自然也归主人档
-            if (!['owner', 'master'].includes(r)) return sendReply(event, '❌ 仅主人/所有者可执行该操作。');
+            if (!['owner', 'master'].includes(r)) return sendReply(event, '仅主人/所有者可执行该操作。');
             setTakeoverMode(convKey(event), 'auto', uid);
-            return sendReply(event, '✅ 已恢复自动回复。');
+            return sendReply(event, '已恢复自动回复。');
 
         default:
             return false;
@@ -2427,27 +2427,27 @@ function argTimeOf(arg, target) {
 async function handleGroupAdmin(event, cmd, arg, roleName) {
     // 仅群里可用
     if (event.message_type !== 'group' || !event.group_id) {
-        return sendReply(event, '❌ 该指令仅可在群聊中使用。');
+        return sendReply(event, '该指令仅可在群聊中使用。');
     }
     // 查看群公告：不填内容就是「看」，群里任何人都能看；填了内容才是发布（下面再校验管理权限）
     if (cmd === '/群公告' && !arg.trim()) {
         try {
             return sendReply(event, formatGroupNotices(await fetchGroupNotices(event.group_id)));
         } catch (e) {
-            return sendReply(event, `❌ 群公告读取失败：${e.message}`.slice(0, 200));
+            return sendReply(event, `群公告读取失败：${e.message}`.slice(0, 200));
         }
     }
     // 仅主人/管理员
     if (roleName !== 'owner' && roleName !== 'master' && roleName !== 'admin') {
-        return sendReply(event, '❌ 无权限（需主人或管理员）。');
+        return sendReply(event, '无权限（需主人或管理员）。');
     }
     const gid = event.group_id;
 
     // —— 需要目标的成员操作 ——
     if (ADMIN_TARGET_CMDS.has(cmd)) {
         const target = resolveTarget(event, arg);
-        if (!target) return sendReply(event, '❌ 未指定目标 QQ，请 @对方 或附带 QQ 号。');
-        if (String(target) === String(botId)) return sendReply(event, '❌ 不能对自己执行该操作。');
+        if (!target) return sendReply(event, '未指定目标 QQ，请 @对方 或附带 QQ 号。');
+        if (String(target) === String(botId)) return sendReply(event, '不能对自己执行该操作。');
         const ops = {
             '/禁言': () => {
                 // 不填时长默认 10 分钟；支持 1d5s、2h30m 这类组合写法（与 #封禁 一致）。
@@ -2470,7 +2470,7 @@ async function handleGroupAdmin(event, cmd, arg, roleName) {
             '/拉黑': () => ({ action: 'set_group_kick', params: { group_id: gid, user_id: target, reject_add_request: true }, ok: `已将 ${target} 移出本群并拉黑（拒绝再次入群）。` }),
         };
         const op = ops[cmd]();
-        if (op.error) return sendReply(event, `❌ ${op.error}`);
+        if (op.error) return sendReply(event, `${op.error}`);
         try {
             await callApi(op.action, op.params);
             // #拉黑 同时把对方名下的游戏ID 同步到服务器封禁名单（见 perm 的黑名单同步）
@@ -2483,9 +2483,9 @@ async function handleGroupAdmin(event, cmd, arg, roleName) {
                     if (done.length) extra = `\n已同步封禁其游戏ID：${done.join('、')}`;
                 }
             }
-            await sendReply(event, `✅ ${op.ok}${extra}`);
+            await sendReply(event, `${op.ok}${extra}`);
         } catch (e) {
-            await sendReply(event, `❌ 操作失败：${e.message}`.slice(0, 200));
+            await sendReply(event, `操作失败：${e.message}`.slice(0, 200));
         }
         return;
     }
@@ -2494,10 +2494,10 @@ async function handleGroupAdmin(event, cmd, arg, roleName) {
     try {
         if (cmd === '/全体禁言') {
             await callApi('set_group_whole_ban', { group_id: gid, enable: true });
-            await sendReply(event, '🔇 已开启全体禁言。');
+            await sendReply(event, '已开启全体禁言。');
         } else if (cmd === '/解除全体禁言') {
             await callApi('set_group_whole_ban', { group_id: gid, enable: false });
-            await sendReply(event, '🔊 已解除全体禁言。');
+            await sendReply(event, '已解除全体禁言。');
         } else if (cmd === '/群公告') {
             const content = arg.trim(); // 空内容在函数开头已按「查看公告」处理，到这里一定有内容
             // NapCat 叫 send_group_notice，SnowLuma 里叫 _send_group_notice：先按标准名调，未知 action 再换名重试
@@ -2508,10 +2508,10 @@ async function handleGroupAdmin(event, cmd, arg, roleName) {
                 if (!/1404|unknown action|未知/i.test(s)) throw e;
                 await callApi('_send_group_notice', { group_id: gid, content });
             }
-            await sendReply(event, '📢 群公告已发布。');
+            await sendReply(event, '群公告已发布。');
         }
     } catch (e) {
-        await sendReply(event, `❌ 操作失败：${e.message}`.slice(0, 200));
+        await sendReply(event, `操作失败：${e.message}`.slice(0, 200));
     }
 }
 
@@ -2531,7 +2531,7 @@ setInterval(() => {
     const last = [...takeover.audit].reverse().find((a) => a.key === k && a.to === 'manual');
     if (last && now - last.t > to) {
       setTakeoverMode(k, 'auto', 'timeout');
-      logger.info(`⏰ 会话 ${k} 接管超时，已自动恢复自动回复`);
+      logger.info(`会话 ${k} 接管超时，已自动恢复自动回复`);
     }
   }
 }, 10000);
@@ -2540,8 +2540,8 @@ setInterval(() => {
 // 提交授权申请（本人）
 async function doApplyAuth(event, uid) {
     const r = perm.requestAuth(uid);
-    if (r.ok) notifyOwner(`🔔 收到授权申请：QQ ${uid}\n主人请回复：\n#授权 ${uid} 2   同意（设为授权用户）\n#拒绝授权 ${uid}   拒绝`).catch(() => {});
-    return sendReply(event, r.ok ? `⏳ ${r.msg}` : `ℹ️ ${r.msg}`);
+    if (r.ok) notifyOwner(`收到授权申请：QQ ${uid}\n主人请回复：\n#授权 ${uid} 2   同意（设为授权用户）\n#拒绝授权 ${uid}   拒绝`).catch(() => {});
+    return sendReply(event, r.ok ? `${r.msg}` : `${r.msg}`);
 }
 
 // 主人档 QQ 列表：所有者 + 主人2 + 命令授予的主人（去重、保序）
@@ -2558,16 +2558,16 @@ const notifyOwner = async (msg) => {
 
 // 被审批后被授权者结果私聊（尽力而为）
 const inviteSendOwner = (qq, verb) => {
-    callApi('send_private_msg', { user_id: qq, message: [segText(`📢 你的授权申请已被主人${verb}。`)] }).catch(() => {});
+    callApi('send_private_msg', { user_id: qq, message: [segText(`你的授权申请已被主人${verb}。`)] }).catch(() => {});
 };
 
 async function doMc(event, server) {
     try {
-        await sendReply(event, `🔍 正在查询 ${server} ...`);
+        await sendReply(event, `正在查询 ${server} ...`);
         const info = await queryServer(server);
         await sendReply(event, formatServer(info));
     } catch (e) {
-        await sendReply(event, '❌ MC 查询失败：' + e.message);
+        await sendReply(event, 'MC 查询失败：' + e.message);
     }
 }
 
@@ -2756,18 +2756,18 @@ async function doScreen(event) {
     if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
     let p = null, sent = false;
     try {
-        await sendReply(event, '📸 正在截取屏幕…');
+        await sendReply(event, '正在截取屏幕…');
         p = await captureScreen(cacheDir);
         const st = fs.statSync(p);
         if (st.size < 1024) throw new Error('截图内容为空（可能屏幕被锁定）');
-        logger.info(`📸 截屏成功: ${p} (${st.size}B)`);
+        logger.info(`截屏成功: ${p} (${st.size}B)`);
         await sendReply(event, [segImage(p)]);
         sent = true;
         // 延迟 60s 清理：NapCat 可能异步读取本地文件，立即删除会竞态
         setTimeout(() => fs.unlink(p, () => {}), 60000);
     } catch (e) {
-        logger.error('📸 截图流程出错:', e); // 完整错误写入终端/日志，便于定位
-        await sendReply(event, `${sent ? '❌ 图片发送失败' : '❌ 屏幕截图失败'}：${String(e.message).slice(0, 150)}`);
+        logger.error('截图流程出错:', e); // 完整错误写入终端/日志，便于定位
+        await sendReply(event, `${sent ? '图片发送失败' : '屏幕截图失败'}：${String(e.message).slice(0, 150)}`);
         if (p) setTimeout(() => fs.unlink(p, () => {}), 3000);
     }
 }
@@ -2777,7 +2777,7 @@ async function doShot(event, url) {
     if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
     let p = null, sent = false;
     try {
-        await sendReply(event, '🌐 正在对网址截图…');
+        await sendReply(event, '正在对网址截图…');
         p = await captureUrl(url, cacheDir);
         const st = fs.statSync(p);
         if (st.size < 1024) throw new Error('网页截图内容为空');
@@ -2785,8 +2785,8 @@ async function doShot(event, url) {
         sent = true;
         setTimeout(() => fs.unlink(p, () => {}), 60000);
     } catch (e) {
-        logger.error('🌐 网址截图流程出错:', e.message);
-        await sendReply(event, `${sent ? '❌ 图片发送失败' : '❌ 网址截图失败'}：${String(e.message).slice(0, 150)}`);
+        logger.error('网址截图流程出错:', e.message);
+        await sendReply(event, `${sent ? '图片发送失败' : '网址截图失败'}：${String(e.message).slice(0, 150)}`);
         if (p) setTimeout(() => fs.unlink(p, () => {}), 3000);
     }
 }
@@ -3185,7 +3185,7 @@ async function onPoke(event) {
         } else {
             await callApi('send_private_msg', { user_id: Number(uid), message: [segText(line)] });
         }
-        logger.info(`👉 [${gid ? `群 ${gid}` : `私聊 ${uid}`}] 戳一戳回应：${line}`);
+        logger.info(`[${gid ? `群 ${gid}` : `私聊 ${uid}`}] 戳一戳回应：${line}`);
     } catch (e) {
         logger.error('[戳一戳] 回应失败:', e.message);
     }
@@ -3250,7 +3250,7 @@ async function onNotice(event) {
             const ub = forceUnbind(uid);
             if (ub.ok) {
                 note = `（已自动解绑游戏ID：${ub.ids.join('、')}）`;
-                logger.info(`🚪 [群 ${gid}] 退群自动解绑 QQ ${uid}：${ub.ids.join('、')}`);
+                logger.info(`[群 ${gid}] 退群自动解绑 QQ ${uid}：${ub.ids.join('、')}`);
             }
         }
         // 提醒开关与文案：会话级覆盖优先、回退全局（网页「会话管理」可改）
@@ -3261,18 +3261,18 @@ async function onNotice(event) {
             .replace(/\{kind\}/g, () => vars.kind)
             .replace(/\{note\}/g, () => vars.note);
         const vars = { name, kind, note };
-        const joinBody = render(notice.joinText, '欢迎加入群聊！🎉', vars);
+        const joinBody = render(notice.joinText, '欢迎加入群聊！', vars);
         const msg = joined
             ? [segAt(uid), segText(' ' + joinBody)]
-            : [segText(render(notice.leaveText, '👋 {name} {kind}{note}', vars))];
+            : [segText(render(notice.leaveText, '{name} {kind}{note}', vars))];
         // 机器人在该群被禁言时，QQ 会直接拒收群消息（retcode=1200 EventChecker Failed），
         // 这种发送注定失败，先查一下禁言状态，干脆跳过并把原因写进日志。
         const mutedUntil = notice.enabled ? await botMutedUntil(gid) : 0;
         if (!notice.enabled) {
-            logger.info(`🔕 [群 ${gid}] 该群已关闭进出群提醒，本条不发送`);
+            logger.info(`[群 ${gid}] 该群已关闭进出群提醒，本条不发送`);
         } else if (mutedUntil) {
             const t = new Date(mutedUntil * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-            logger.warn(`🚫 [群 ${gid}] 机器人在该群被禁言中（至 ${t}），本次${joined ? '进群' : '退群'}提示没发出去`);
+            logger.warn(`[群 ${gid}] 机器人在该群被禁言中（至 ${t}），本次${joined ? '进群' : '退群'}提示没发出去`);
         } else {
             try {
                 await callApi('send_group_msg', { group_id: gid, message: msg });
@@ -3280,11 +3280,11 @@ async function onNotice(event) {
                 // @ 有时会被 QQ 拒掉（对方刚进群、对方本身是机器人/被风控等），
                 // 退一步改用纯文本再发一次；仍失败就交给外层统一记录。
                 if (!joined) throw e;
-                logger.warn(`⚠️ [群 ${gid}] 迎宾 @ 发送失败，改用纯文本重试：${briefApiErr(e)}`);
+                logger.warn(`[群 ${gid}] 迎宾 @ 发送失败，改用纯文本重试：${briefApiErr(e)}`);
                 await callApi('send_group_msg', { group_id: gid, message: [segText(joinBody)] });
             }
         }
-        logger.info(`🚪 [群 ${gid}] ${joined ? '进群' : '退群'}: ${name}(${uid})`);
+        logger.info(`[群 ${gid}] ${joined ? '进群' : '退群'}: ${name}(${uid})`);
 
         // 桥接群的进出也同步进游戏；同样只投给「已绑定游戏ID」的账号。
         // 没人绑定时不提示（进群退群是自然发生的，不是有人要用功能）
@@ -3403,7 +3403,7 @@ async function onRequest(event) {
     if (!uid || uid === String(botId)) return;
     if (IGNORED_BOTS.has(uid)) return;
 
-    logger.info(`📨 收到${kind === 'friend' ? '好友' : '进群'}申请（sub=${sub || '-'}）：${uid}`);
+    logger.info(`收到${kind === 'friend' ? '好友' : '进群'}申请（sub=${sub || '-'}）：${uid}`);
     try {
         const nick = await strangerName(uid);
         const who = nick ? `${nick}（${uid}）` : uid;
@@ -3412,19 +3412,19 @@ async function onRequest(event) {
 
         const lines = [];
         if (kind === 'friend') {
-            lines.push('🔔 好友申请');
+            lines.push('好友申请');
         } else if (sub === 'invite') {
-            lines.push('🔔 群邀请（邀请机器人进群）');
+            lines.push('群邀请（邀请机器人进群）');
         } else {
-            lines.push('🔔 进群申请');
+            lines.push('进群申请');
         }
-        lines.push(`👤 申请人：${who}`);
+        lines.push(`申请人：${who}`);
         if (kind === 'group' && gid) {
             const gn = await groupName(gid);
-            lines.push(`👥 群：${gn ? `${gn}（${gid}）` : gid}`);
+            lines.push(`群：${gn ? `${gn}（${gid}）` : gid}`);
         }
         // 验证信息/问答原样转给主人，由主人判断（多数群的加群问题答案就在这里面）
-        if (comment) lines.push(`📝 验证信息：${comment}`);
+        if (comment) lines.push(`验证信息：${comment}`);
         lines.push('');
         lines.push('引用本条回复：');
         lines.push('  同意            → 放行');
@@ -3440,7 +3440,7 @@ async function onRequest(event) {
                 at: Date.now(),
             });
         }
-        logger.info(`📨 已把${kind === 'friend' ? '好友' : '进群'}申请转给主人：${who}`);
+        logger.info(`已把${kind === 'friend' ? '好友' : '进群'}申请转给主人：${who}`);
     } catch (e) {
         logger.error('[申请] 处理失败:', e.message);
     }
@@ -3469,7 +3469,7 @@ async function applyVerdict(req, approve, extra) {
         if (approve && extra) params.remark = extra;   // 同意好友时多写的就是备注名
         await callApi('set_friend_add_request', params);
     }
-    return approve ? `✅ 已同意：${req.label}` : `🚫 已拒绝：${req.label}\n理由：${reason}`;
+    return approve ? `已同意：${req.label}` : `已拒绝：${req.label}\n理由：${reason}`;
 }
 
 /**
@@ -3487,7 +3487,7 @@ async function handleOwnerApproval(event, segments, text) {
     if (!req) return false;
     if (Date.now() - req.at > PENDING_REQ_TTL) {
         pendingReqs.delete(quotedId);
-        await sendReply(event, '⌛ 这条申请通知已经过期了，让对方重新申请一次吧。');
+        await sendReply(event, '这条申请通知已经过期了，让对方重新申请一次吧。');
         return true;
     }
     const verdict = parseVerdict(text);
@@ -3500,7 +3500,7 @@ async function handleOwnerApproval(event, segments, text) {
         await sendReply(event, receipt);
     } catch (e) {
         logger.error('[申请] 执行失败:', e.message);
-        await sendReply(event, `❌ 操作失败：${e.message}\n（申请可能已过期或被处理过，让对方重新申请）`);
+        await sendReply(event, `操作失败：${e.message}\n（申请可能已过期或被处理过，让对方重新申请）`);
     }
     return true;
 }
@@ -3514,16 +3514,16 @@ async function handleManualApproval(event, cmd, arg) {
     if (!QQ_REQUEST_APPROVE) return false;
     if (event.message_type !== 'private') {
         // 群里别处理：申请详情（QQ号、验证信息）不该公开
-        await sendReply(event, '🔒 申请只在私聊里处理，私聊我发：#' + cmd.slice(1) + ' <QQ号>');
+        await sendReply(event, '申请只在私聊里处理，私聊我发：#' + cmd.slice(1) + ' <QQ号>');
         return true;
     }
     if (!['owner', 'master'].includes(perm.role(String(event.user_id)))) {
-        await sendReply(event, '❌ 只有所有者/主人可以审批申请。');
+        await sendReply(event, '只有所有者/主人可以审批申请。');
         return true;
     }
     const m = String(arg || '').match(/^(\d{5,14})\s*([\s\S]*)$/);
     if (!m) {
-        await sendReply(event, `❌ 用法：#${cmd.slice(1)} <QQ号> [备注或理由]`);
+        await sendReply(event, `用法：#${cmd.slice(1)} <QQ号> [备注或理由]`);
         return true;
     }
     const qq = m[1];
@@ -3533,7 +3533,7 @@ async function handleManualApproval(event, cmd, arg) {
         .filter(([, r]) => r.uid === qq && Date.now() - r.at <= PENDING_REQ_TTL);
 
     if (!hits.length) {
-        await sendReply(event, `❌ 没有 ${qq} 的待处理申请。\n可能已经过期（3 天）或已被处理，让对方重新申请；刚收到的申请请稍等几秒再试。`);
+        await sendReply(event, `没有 ${qq} 的待处理申请。\n可能已经过期（3 天）或已被处理，让对方重新申请；刚收到的申请请稍等几秒再试。`);
         return true;
     }
     const receipts = [];
@@ -3544,7 +3544,7 @@ async function handleManualApproval(event, cmd, arg) {
             logger.info(`[申请] 手动审批 ${qq}：${approve ? '同意' : '拒绝'}`);
         } catch (e) {
             logger.error('[申请] 手动审批失败:', e.message);
-            receipts.push(`❌ ${req.label} 操作失败：${e.message}`);
+            receipts.push(`${req.label} 操作失败：${e.message}`);
         }
     }
     await sendReply(event, receipts.join('\n'));
@@ -3558,8 +3558,8 @@ async function sweepExpiredReqs() {
     for (const [id, req] of [...pendingReqs]) {
         if (now - req.at <= PENDING_REQ_TTL) continue;
         pendingReqs.delete(id);
-        await notifyOwnerWithId(`⌛ 一条申请已过期（超过 3 天未处理）：${req.label}\n已自动移除；如需处理，请让对方重新申请。`);
-        logger.info(`⌛ 申请已过期自动移除：${req.label}`);
+        await notifyOwnerWithId(`一条申请已过期（超过 3 天未处理）：${req.label}\n已自动移除；如需处理，请让对方重新申请。`);
+        logger.info(`申请已过期自动移除：${req.label}`);
     }
 }
 
@@ -3568,7 +3568,7 @@ async function onMessage(event) {
 
     // 忽略机器人消息（Q群管家等），不响应、不触发 AI
     if (isBotUser(event)) {
-        logger.info(`🤖 忽略机器人消息: ${event.user_id}`);
+        logger.info(`忽略机器人消息: ${event.user_id}`);
         return;
     }
 
@@ -3586,7 +3586,7 @@ async function onMessage(event) {
 
     const fromName = (event.sender && (event.sender.card || event.sender.nickname)) || '';
     const uid = String(event.user_id || '');
-    logger.info(`📩 [${chatSource(event)}]${fromName ? ' ' + fromName + ':' : ''} ${raw}`);
+    logger.info(`[${chatSource(event)}]${fromName ? ' ' + fromName + ':' : ''} ${raw}`);
 
     // 桥接群消息（机器人自己的消息不转发；只转发群聊，私聊不转发）
     // 自己发的判定用 self_id 兜底：botId 在收到第一条事件前还是 0，那时会把机器人自己的消息也转发进游戏
@@ -3628,7 +3628,7 @@ async function onMessage(event) {
                 forwardGroupToMc(event, who);
             }
             const t = new Date(mutedUntil * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-            logger.warn(`🚫 [群 ${event.group_id}] 机器人在该群被禁言中（至 ${t}），本条消息直接忽略`);
+            logger.warn(`[群 ${event.group_id}] 机器人在该群被禁言中（至 ${t}），本条消息直接忽略`);
             return;
         }
     }
@@ -3639,7 +3639,7 @@ async function onMessage(event) {
             const who = (event.sender && (event.sender.card || event.sender.nickname)) || event.user_id;
             forwardGroupToMc(event, who);
         }
-        logger.info(`🚫 黑名单，忽略: ${uid}`);
+        logger.info(`黑名单，忽略: ${uid}`);
         return;
     }
 
@@ -3667,7 +3667,7 @@ async function onMessage(event) {
         const cmdStart = cmdHit ? cmdHit.index + cmdHit[0].indexOf('#') : -1;
         if (userInput.startsWith('#') || userInput.startsWith('/') || cmdStart >= 0) {
             const cmdText = cmdStart >= 0 ? userInput.slice(cmdStart) : userInput;
-            const handled = await handleCommand(event, cmdText).catch((e) => sendReply(event, '❌ 指令错误：' + e.message));
+            const handled = await handleCommand(event, cmdText).catch((e) => sendReply(event, '指令错误：' + e.message));
             if (handled !== false) return; // 是有效命令，已处理
             // 不符合命令格式（未知命令）：继续往下判断是否需要唤起 AI
         }
@@ -3758,7 +3758,7 @@ async function onMessage(event) {
         const ck = convKey(event);
         if (tiebaStop) {
             chatCfg.set(ck, { tieba: false, tiebaTarget: '' });
-            logger.info('🛑 所有者/群主制止，贴吧模式已停止');
+            logger.info('所有者/群主制止，贴吧模式已停止');
         }
         engageSessions.delete(ck);
         // 正在思考/跑工具的那一轮也要停：这本身就是最明确的「引导」
@@ -3767,7 +3767,7 @@ async function onMessage(event) {
             s.inbox.length = 0;
             if (s.abort) s.abort.abort(Object.assign(new Error('SHUTUP'), { name: 'ShutUp' }));
         }
-        logger.info('🤐 对方明确要求别说话，跳过回复');
+        logger.info('对方明确要求别说话，跳过回复');
         return;
     }
 
@@ -3797,7 +3797,7 @@ async function prepareAiJob(job, { withHistory = false } = {}) {
     const meta = await getMemberMeta(event);
     // 对方是机器人：默认不接话（两个机器人互相刷屏没意义，也容易被判刷屏）。BOT_REPLY=true 可放开
     if (meta.isRobot && !BOT_REPLY) {
-        logger.info(`🤖 对方是机器人（${meta.name}），跳过回复`);
+        logger.info(`对方是机器人（${meta.name}），跳过回复`);
         return null;
     }
     // 给模型看的那份文本：@ 后面用真昵称（这里可以等，反正接着就要等模型）
@@ -3893,7 +3893,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         rememberUsers(shutup ? [...prepared, ...steered] : prepared.slice(0, 1));
     };
     try {
-        logger.info('🤖 AI 决策中...');
+        logger.info('AI 决策中...');
         for (const j of jobs) {
             const p = await prepareAiJob(j, { withHistory: includeHistory && !prepared.length });
             if (p) prepared.push(p);
@@ -3961,7 +3961,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
 
         // 智能跳过：只在"群里仅命中关键词"这种模糊触发下由 AI 判定；判定不是在叫它就不吭声
         if (result.skip) {
-            logger.info('🤐 AI 判断这条不是在叫小钠，跳过回复');
+            logger.info('AI 判断这条不是在叫小钠，跳过回复');
             return;
         }
         // 该会话关闭了语音：不发语音（AI 就算标记了 VOICE:YES 也降级成文字）
@@ -3980,13 +3980,13 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         if (!parts.length) {
             // 歌已经用语音发出去了，模型没再补文字就别再发"没听懂"
             if (voiceSent) {
-                logger.info('✅ 语音已通过工具发送，无补充文字');
+                logger.info('语音已通过工具发送，无补充文字');
                 bumpConvStat(convKey(first.event), 'reply');
                 restartAfterUpdateIfNeeded();
                 return;
             }
             // 模型没给正文（自己写了【REPLY:否】、或工具调完没补话）：静默，不再刷"没听懂"的兜底
-            logger.info('🤐 AI 没有给出正文，本条不回复');
+            logger.info('AI 没有给出正文，本条不回复');
             restartAfterUpdateIfNeeded();
             return;
         }
@@ -4001,7 +4001,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         const finalReply = parts.join('\n');
         recordMessage(prepared[0].memKey, 'ai', finalReply, { scene: prepared[0].memScene });
         bumpConvStat(convKey(first.event), 'reply');
-        logger.info(`✅ 回复已发送 (${parts.length} 条，语音:${wantVoice})`);
+        logger.info(`回复已发送 (${parts.length} 条，语音:${wantVoice})`);
         // agent 在回复过程中拉过更新：等这条回完再重启，别把没发出去的话吞了
         restartAfterUpdateIfNeeded();
     } catch (err) {
@@ -4018,7 +4018,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         rememberUsers([...prepared, ...steered]);
         saveAiSaid();
         // 只记一句人话，别把整个 retcode JSON 连同堆栈刷出来
-        logger.error('❌ 处理异常:', briefApiErr(err));
+        logger.error('处理异常:', briefApiErr(err));
         // 群消息发送失败多半是被禁言，这时「稍后再试」也发不出去，就别白试了
         const muted = first.event.message_type === 'group' ? await botMutedUntil(first.event.group_id, 0) : 0;
         if (!muted) await sendReply(first.event, '抱歉，我遇到技术问题，稍后再试。').catch(() => {});
@@ -4078,7 +4078,7 @@ async function runGameCommand({ player, text, isPrivate }) {
     try {
         handled = await handleCommand(event, raw);
     } catch (e) {
-        sink.push('❌ 指令错误：' + e.message);
+        sink.push('指令错误：' + e.message);
     }
     if (handled === false) return null;   // 认不出的指令：不算已处理，交回 AI 流程
     // 拼成一段回注游戏（保留原文，不再删方括号）
@@ -4091,7 +4091,7 @@ async function askAiFromMc({ player, text, isPrivate }) {
     const key = 'mc:' + player;
     // 游戏内 AI 并发锁：和 QQ 侧一样，同一玩家同时只允许一个请求
     if (mcAiBusy.has(key)) {
-        logger.info(`⏳ 游戏内 ${player} 上一条还在处理，本次跳过 AI`);
+        logger.info(`游戏内 ${player} 上一条还在处理，本次跳过 AI`);
         return '';
     }
     mcAiBusy.add(key);
@@ -4207,7 +4207,7 @@ async function trialCommand(clientId, input, who) {
         __replySink: sink,   // 回复收集起来返回给网页，不走 QQ
     };
     const handled = await handleCommand(event, cmdText)
-        .catch((e) => { sink.push('❌ 指令错误：' + e.message); return true; });
+        .catch((e) => { sink.push('指令错误：' + e.message); return true; });
     if (handled === false) return null;   // 认不出的指令：交回 AI
     return sink.join('\n').trim() || '（指令已执行）';
 }
@@ -4518,7 +4518,7 @@ function maybeShakeLine(event, text) {
     if (prev !== undefined && now - prev < shakeCd) return true;   // 冷却中：认出来了但先不接
     shakeAt.set(key, now);
     shakeCtx.set(key, { index: hit.index, at: now });
-    logger.info(`🎋 彩蛋接话 [群 ${event.group_id}] → ${hit.line}`);
+    logger.info(`彩蛋接话 [群 ${event.group_id}] → ${hit.line}`);
     sendReply(event, hit.line).catch((e) => logger.error('[彩蛋] 接话失败:', e.message));
     return true;
 }
@@ -4530,7 +4530,7 @@ function hintNobodyBound() {
     bindHintAt = now;
     callApi('send_group_msg', {
         group_id: Number(MC_BRIDGE_GROUP),
-        message: [segText('ℹ️ 还没有人绑定游戏ID，群消息暂时不会转发进游戏。\n发送 #绑定 <游戏ID>（支持中文名）绑定后即可收到。')],
+        message: [segText('还没有人绑定游戏ID，群消息暂时不会转发进游戏。\n发送 #绑定 <游戏ID>（支持中文名）绑定后即可收到。')],
     }).catch(() => {});
 }
 
@@ -4550,9 +4550,9 @@ function uptimeText(sec) {
  * @param {boolean} admin 主人/管理员可见端口与主人QQ
  */
 function formatStatus(d, admin) {
-    const out = ['📊 小钠状态', ''];
+    const out = ['小钠状态', ''];
 
-    out.push('🖥 服务器（MC）');
+    out.push('服务器（MC）');
     out.push(`· 桥接：${d.mc.connected ? '已连接' : '未连接'}${d.mc.status ? '' : '（服务器未开或密钥不对）'}`);
     if (d.mc.status) {
         const st = d.mc.status;
@@ -4581,7 +4581,7 @@ function formatStatus(d, admin) {
         out.push('· 在线 0 人');
     }
 
-    out.push('', '🤖 机器人');
+    out.push('', '机器人');
     out.push(`· SnowLuma：${d.bot.connected ? '已连接' : '未连接'}${d.bot.error ? '（' + String(d.bot.error).slice(0, 40) + '）' : ''}`);
     out.push(`· 模型：${d.bot.model}`);
     out.push(`· 已绑定游戏ID：${d.bot.boundGameIds} 个`);
@@ -4700,11 +4700,11 @@ function formatPlanPlayer(name, p) {
     if (!rows.length) {
         // 换了 Plan 版本/字段名对不上时，别在群里刷一大坨 JSON，写日志方便补字段
         logger.warn('[Plan] 字段没认出来，原始返回（前 1000 字）：', JSON.stringify(root).slice(0, 1000));
-        return `📊 ${playerName}：取到了 Plan 数据，但字段没认出来，已记到机器人日志。`;
+        return `${playerName}：取到了 Plan 数据，但字段没认出来，已记到机器人日志。`;
     }
     const state = data.online === true ? '在线' : '离线';
-    const ban = data.banned === true ? '⛔ 已被封禁 ｜ ' : '';
-    return `📊 ${playerName} 的 Plan 数据\n`
+    const ban = data.banned === true ? '已被封禁 ｜ ' : '';
+    return `${playerName} 的 Plan 数据\n`
         + `· 状态：${ban}${state}${lastSeen != null ? ` ｜ 最后在线 ${when(lastSeen)}` : ''}\n`
         + rows.join('\n');
 }
@@ -4715,50 +4715,50 @@ function handleMemoryCmd(event, cmd, arg) {
     const key = memoryKeyOf(event, senderName);
     if (cmd === '/记住') {
         const text = arg.trim();
-        if (!text) return sendReply(event, '❌ 用法：#记住 <要记住的内容>');
+        if (!text) return sendReply(event, '用法：#记住 <要记住的内容>');
         const n = addMemory(key, text);
-        return sendReply(event, `🧠 已存入长期记忆（关于你共 ${n} 条）：${text.slice(0, 50)}`);
+        return sendReply(event, `已存入长期记忆（关于你共 ${n} 条）：${text.slice(0, 50)}`);
     }
     if (cmd === '/记忆') {
         const kw = arg.trim();
         if (kw) {
             const hit = searchMemory(key, kw);
-            return sendReply(event, hit ? `🔍 搜索"${kw}"结果：\n${hit}` : `❌ 没有找到包含 "${kw}" 的记忆。`);
+            return sendReply(event, hit ? `搜索"${kw}"结果：\n${hit}` : `没有找到包含 "${kw}" 的记忆。`);
         }
         const list = listMemory(key);
-        if (!list.length) return sendReply(event, '🧠 暂时没有关于你的长期记忆。可用 #记住 <内容> 让我记住。');
+        if (!list.length) return sendReply(event, '暂时没有关于你的长期记忆。可用 #记住 <内容> 让我记住。');
         const lines = list.map((m, i) => `${i + 1}. ${m.text}`);
-        return sendReply(event, '🧠 关于你的长期记忆：\n' + lines.join('\n'));
+        return sendReply(event, '关于你的长期记忆：\n' + lines.join('\n'));
     }
     if (cmd === '/忘记') {
         const idx = Number(arg.trim());
-        if (!Number.isInteger(idx) || idx < 1) return sendReply(event, '❌ 用法：#忘记 <序号>（用 #记忆 查看序号）');
+        if (!Number.isInteger(idx) || idx < 1) return sendReply(event, '用法：#忘记 <序号>（用 #记忆 查看序号）');
         return removeMemory(key, idx)
-            ? sendReply(event, `🗑️ 已删除第 ${idx} 条记忆。`)
-            : sendReply(event, `❌ 没有第 ${idx} 条记忆。`);
+            ? sendReply(event, `已删除第 ${idx} 条记忆。`)
+            : sendReply(event, `没有第 ${idx} 条记忆。`);
     }
     // /清除记忆
     clearMemory(key);
-    return sendReply(event, '🗑️ 已清空关于你的全部记忆。');
+    return sendReply(event, '已清空关于你的全部记忆。');
 }
 
 // ---------- 主人改昵称 / 换头像（OneBot/NapCat 扩展接口 set_qq_profile / set_qq_avatar） ----------
 async function handleProfile(event, cmd, arg, r) {
-    if (!['owner', 'master'].includes(r)) return sendReply(event, '❌ 仅主人/所有者可执行该操作。');
+    if (!['owner', 'master'].includes(r)) return sendReply(event, '仅主人/所有者可执行该操作。');
     try {
         if (cmd === '/换名') {
             const nickname = arg.trim();
-            if (!nickname) return sendReply(event, '❌ 用法：#换名 新昵称');
+            if (!nickname) return sendReply(event, '用法：#换名 新昵称');
             await callApi('set_qq_profile', { nickname });
-            return sendReply(event, `✅ 昵称已改为：${nickname}`);
+            return sendReply(event, `昵称已改为：${nickname}`);
         }
         // 换头像：优先取消息中的图片，其次参数（路径/URL）；统一为本地文件后裁剪为正方形
         const imgs = (Array.isArray(event.message) ? event.message : [])
             .filter((s) => s.type === 'image' && s.data && s.data.file)
             .map((s) => s.data.file);
         const file = (imgs[0] || arg.trim());
-        if (!file) return sendReply(event, '❌ 用法：#换头像 图片消息，或 #换头像 <图片路径/URL>');
-        await sendReply(event, '✂️ 正在裁剪图片并更换头像…');
+        if (!file) return sendReply(event, '用法：#换头像 图片消息，或 #换头像 <图片路径/URL>');
+        await sendReply(event, '正在裁剪图片并更换头像…');
         let src = file;
         if (/^file:\/\//i.test(file)) src = file.replace(/^file:\/\/+/i, '');
         else if (/^https?:\/\//i.test(file)) src = await downloadToFile(file);
@@ -4772,13 +4772,13 @@ async function handleProfile(event, cmd, arg, r) {
         const cachePath = path.join(cacheDir, `av-${hash}.png`);
         const cropped = fs.existsSync(cachePath) ? cachePath : await cropSquare(src, cacheDir, cachePath);
         await callApi('set_qq_avatar', { file: cropped });
-        return sendReply(event, '✅ 头像已裁剪为正方形并提交，稍后生效。');
+        return sendReply(event, '头像已裁剪为正方形并提交，稍后生效。');
     } catch (e) {
         const msg = String(e.message || '');
         if (/不支持|未实现|未知|not support|unknown/i.test(msg)) {
-            return sendReply(event, '❌ 当前 SnowLuma/QQ 版本不支持该功能。');
+            return sendReply(event, '当前 SnowLuma/QQ 版本不支持该功能。');
         }
-        return sendReply(event, `❌ 操作失败：${msg.slice(0, 200)}`);
+        return sendReply(event, `操作失败：${msg.slice(0, 200)}`);
     }
 }
 
@@ -4907,7 +4907,7 @@ function connect() {
 }
 
 if (WS_TOKEN === 'your_napcat_token') {
-    logger.warn('⚠️  请确认 .env 中 ONEBOT_TOKEN 与 SnowLuma 的 WS accessToken 一致（当前未启用 token）。');
+    logger.warn('请确认 .env 中 ONEBOT_TOKEN 与 SnowLuma 的 WS accessToken 一致（当前未启用 token）。');
 }
 logProviderInfo();
 logFeatureStates();
@@ -4935,7 +4935,7 @@ setAudioConverter(async (data) => {
 // 供 WebUI 人工接管发送消息
 setSendMsg((action, params) => callApi(action, params));
 if (WEBUI_ENABLED) {
-    startWebUI().catch((e) => logger.error('❌ WebUI 启动失败:', e.message));
+    startWebUI().catch((e) => logger.error('WebUI 启动失败:', e.message));
 } else {
     logger.info('未配置 WEBUI_PASSWORD，网页控制面板已停用（.env 里补上即自动启用）。');
 }
@@ -4958,7 +4958,7 @@ startIdleMaintenance(
             run: () => {
                 const r = pruneExpired();
                 if (r.messages || r.summary) {
-                    logger.info(`🧹 闲时清理：过期最近对话 ${r.messages} 条、摘要 ${r.summary} 条`);
+                    logger.info(`闲时清理：过期最近对话 ${r.messages} 条、摘要 ${r.summary} 条`);
                 }
             },
         },

@@ -68,11 +68,11 @@ const TIER_ALIAS = ['权限', '档位', '角色', '身份', '等级', 'tier'];
  * role 与 permission.js 的 role() 一致；'all' 就是人人可用的公开命令。
  */
 export const TIERS = [
-  { role: 'owner', name: '👑 所有者', note: '主人全部权限；额外可增删主人（#授权 <QQ> 0）' },
-  { role: 'master', name: '👑 主人', note: '全部命令（含主人专属），可授管理员及以下' },
-  { role: 'admin', name: '🛡️ 管理员', note: '群管、定时、账务、强制解绑（不能解除所有者/主人拉黑的人）' },
-  { role: 'auth', name: '✅ 授权用户', note: '公开命令 + 工具' },
-  { role: 'all', name: '👤 普通用户', note: '公开命令' },
+  { role: 'owner', name: '所有者', note: '主人全部权限；额外可增删主人（#授权 <QQ> 0）' },
+  { role: 'master', name: '主人', note: '全部命令（含主人专属），可授管理员及以下' },
+  { role: 'admin', name: '管理员', note: '群管、定时、账务、强制解绑（不能解除所有者/主人拉黑的人）' },
+  { role: 'auth', name: '授权用户', note: '公开命令 + 工具' },
+  { role: 'all', name: '普通用户', note: '公开命令' },
 ];
 
 /** 档位表里的短命令名：只取第一个词（长参数/说明不占位） */
@@ -80,7 +80,7 @@ const shortCmd = (c) => String(c.c).split(' ')[0];
 
 /** 权限档位表：从上到下逐档列出「本档新增」的命令 */
 function tierTable() {
-  const out = ['🪪 权限档位（从上到下，高档自动包含低档的全部命令）', ''];
+  const out = ['权限档位（从上到下，高档自动包含低档的全部命令）', ''];
   for (const t of TIERS) {
     // 纯说明条目（以「（」开头）不进表
     const names = [...new Set(HELP_CMDS.filter((c) => c.role === t.role && !c.c.startsWith('（')).map(shortCmd))];
@@ -107,7 +107,7 @@ export function buildHelp(role, arg) {
   if (!a) {
     const cats = [...new Set(cmds.map((c) => c.cat))];
     const line = cats.map((cat) => `${cat}(${cmds.filter((c) => c.cat === cat).length})`).join(' · ');
-    return `🤖 #帮助 分类：${line}\n用法：#帮助 <分类> 或 #帮助 <关键词>（如 #帮助 记忆 / #帮助 禁言）`;
+    return `#帮助 分类：${line}\n用法：#帮助 <分类> 或 #帮助 <关键词>（如 #帮助 记忆 / #帮助 禁言）`;
   }
 
   const parts = a.split(/\s+/);
@@ -123,15 +123,15 @@ export function buildHelp(role, arg) {
   for (const cat of cats) list = list.concat(cmds.filter((c) => c.cat === cat));
   if (!list.length) list = cmds.filter((c) => c.c === kw || c.c.startsWith(kw));
   if (!list.length) list = cmds.filter((c) => (c.c + ' ' + c.d).includes(kw));
-  if (!list.length) return `❌ 没有找到与 "${a}" 相关的内容，试试 #帮助 查看分类。`;
+  if (!list.length) return `没有找到与 "${a}" 相关的内容，试试 #帮助 查看分类。`;
 
   const PER = 12;
   const total = list.length, pages = Math.ceil(total / PER);
   if (page > pages) page = pages;
   const slice = list.slice((page - 1) * PER, page * PER);
   const head = list.length === 1 && (list[0].c === kw || list[0].c.startsWith(kw))
-    ? `🔍 ${kw}：`
-    : `${ALIAS_CAT[kw] || cats.includes(kw) ? '📋' : '🔍'} ${kw}（${total} 条${pages > 1 ? '，第 ' + page + '/' + pages + ' 页' : ''}）`;
+    ? `${kw}：`
+    : `${ALIAS_CAT[kw] || cats.includes(kw) ? '' : ''} ${kw}（${total} 条${pages > 1 ? '，第 ' + page + '/' + pages + ' 页' : ''}）`;
   const body = slice.map((c) => `${c.c}  ${c.d}`).join('\n');
   const tail = pages > 1 ? `\n更多： #帮助 ${kw} ${page < pages ? page + 1 : 1}` : '';
   return head + '\n' + body + tail;

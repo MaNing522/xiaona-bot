@@ -73,8 +73,8 @@ export async function handleScheduler(event, cmd, arg, r) {
 
   // 查看 / 取消（主人/管理员）
   if (cmd === '/定时列表') {
-    if (!['owner', 'admin'].includes(r)) return sendReply(event, '❌ 无权限（需主人或管理员）。');
-    if (!schTasks.length) return sendReply(event, '🗓️ 暂无定时任务。');
+    if (!['owner', 'admin'].includes(r)) return sendReply(event, '无权限（需主人或管理员）。');
+    if (!schTasks.length) return sendReply(event, '暂无定时任务。');
     const lines = schTasks.map((t) => {
       if (t.type === 'muteWindow') {
         const cross = t.endH * 60 + t.endM <= t.startH * 60 + t.startM;
@@ -84,16 +84,16 @@ export async function handleScheduler(event, cmd, arg, r) {
       const tgt = t.type === 'remind' ? `会话#${t.group_id || t.user_id}` : `QQ ${t.user_id}`;
       return `${t.id} [${t.type}] ${time}${t.repeatDaily ? '(每天)' : ''} ${tgt}${t.content ? ' · ' + t.content.slice(0, 20) : ''}`;
     });
-    return sendReply(event, '🗓️ 定时任务：\n' + lines.join('\n'));
+    return sendReply(event, '定时任务：\n' + lines.join('\n'));
   }
   if (cmd === '/取消定时') {
-    if (!['owner', 'admin'].includes(r)) return sendReply(event, '❌ 无权限（需主人或管理员）。');
+    if (!['owner', 'admin'].includes(r)) return sendReply(event, '无权限（需主人或管理员）。');
     const id = arg.trim();
     const i = schTasks.findIndex((t) => t.id === id);
-    if (i < 0) return sendReply(event, `❌ 未找到定时任务 ${id}。`);
+    if (i < 0) return sendReply(event, `未找到定时任务 ${id}。`);
     schTasks.splice(i, 1);
     schSave();
-    return sendReply(event, `🗑️ 已取消定时任务 ${id}。`);
+    return sendReply(event, `已取消定时任务 ${id}。`);
   }
 
   // 定时提醒（任何会话可用）；定理解禁/禁言需主人/管理员且仅群
@@ -101,9 +101,9 @@ export async function handleScheduler(event, cmd, arg, r) {
   if (cmd === '/定时提醒') {
     // 解析：<时间> <内容>
     const t = parseWhen(arg, Date.now());
-    if (!t) return sendReply(event, '❌ 时间格式：N秒 / N分钟 / N小时 / HH:MM（每天HH:MM 可每天重复）');
+    if (!t) return sendReply(event, '时间格式：N秒 / N分钟 / N小时 / HH:MM（每天HH:MM 可每天重复）');
     const rest = arg.replace(/每天|每日|daily/gi, '').replace(/^[^\s]+\s*/, '').trim();
-    if (!rest) return sendReply(event, '❌ 用法：#定时提醒 <时间> <提醒内容>');
+    if (!rest) return sendReply(event, '用法：#定时提醒 <时间> <提醒内容>');
     const task = {
       id: 'T' + (schSeq++), type: 'remind', runAt: t.runAt, repeatDaily: t.repeatDaily,
       group_id: isGroup ? gid : undefined, user_id: isGroup ? undefined : event.user_id,
@@ -112,23 +112,23 @@ export async function handleScheduler(event, cmd, arg, r) {
     schTasks.push(task);
     schSave();
     const when = t.repeatDaily ? '每天 ' + new Date(t.runAt).toTimeString().slice(0, 5) : new Date(t.runAt).toLocaleString('zh-CN', { hour12: false });
-    return sendReply(event, `⏰ 已设置提醒（${when}）：${rest}`);
+    return sendReply(event, `已设置提醒（${when}）：${rest}`);
   }
 
   // 定时禁言 / 定时解禁
-  if (!canAdmin) return sendReply(event, '❌ 无权限（需主人或管理员）。');
-  if (!isGroup) return sendReply(event, '❌ 仅群聊可用。');
+  if (!canAdmin) return sendReply(event, '无权限（需主人或管理员）。');
+  if (!isGroup) return sendReply(event, '仅群聊可用。');
   const target = schTargetId(event, arg);
-  if (!target) return sendReply(event, '❌ 未指定目标，请 @对方 或附 QQ 号。');
-  if (String(target) === String(getBotId())) return sendReply(event, '❌ 不能针对自己。');
+  if (!target) return sendReply(event, '未指定目标，请 @对方 或附 QQ 号。');
+  if (String(target) === String(getBotId())) return sendReply(event, '不能针对自己。');
 
   if (cmd === '/定时解禁') {
     const t = parseWhen(arg.replace(target, '').trim(), Date.now());
-    if (!t) return sendReply(event, '❌ 时间格式：N秒 / N分钟 / HH:MM');
+    if (!t) return sendReply(event, '时间格式：N秒 / N分钟 / HH:MM');
     const task = { id: 'T' + (schSeq++), type: 'unmute', runAt: t.runAt, repeatDaily: t.repeatDaily, group_id: gid, user_id: target };
     schTasks.push(task);
     schSave();
-    return sendReply(event, `⏰ 已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 解禁。`);
+    return sendReply(event, `已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 解禁。`);
   }
 
   // 定时禁言：优先时间段模式（HH:MM-HH:MM，每天重复，到点禁言、结束自动解禁）
@@ -136,24 +136,24 @@ export async function handleScheduler(event, cmd, arg, r) {
   const win = raw.match(/(\d{1,2}):(\d{2})\s*[-~至到]\s*(\d{1,2}):(\d{2})/);
   if (win) {
     const startH = +win[1], startM = +win[2], endH = +win[3], endM = +win[4];
-    if (startH > 23 || endH > 23 || startM > 59 || endM > 59) return sendReply(event, '❌ 时间无效，请使用 HH:MM-HH:MM，如 12:00-18:00');
-    if (startH * 60 + startM === endH * 60 + endM) return sendReply(event, '❌ 开始与结束时间不能相同。');
+    if (startH > 23 || endH > 23 || startM > 59 || endM > 59) return sendReply(event, '时间无效，请使用 HH:MM-HH:MM，如 12:00-18:00');
+    if (startH * 60 + startM === endH * 60 + endM) return sendReply(event, '开始与结束时间不能相同。');
     const cross = endH * 60 + endM <= startH * 60 + startM;
     const task = { id: 'T' + (schSeq++), type: 'muteWindow', group_id: gid, user_id: target, startH, startM, endH, endM, lastDate: '' };
     schTasks.push(task);
     schSave();
-    return sendReply(event, `⏰ 已设置定时禁言：${target} 每天 ${pad2(startH)}:${pad2(startM)}-${pad2(endH)}:${pad2(endM)}${cross ? '（跨天）' : ''} 期间禁言，结束自动解禁。`);
+    return sendReply(event, `已设置定时禁言：${target} 每天 ${pad2(startH)}:${pad2(startM)}-${pad2(endH)}:${pad2(endM)}${cross ? '（跨天）' : ''} 期间禁言，结束自动解禁。`);
   }
 
   // 一次性模式（保留兼容）：N分钟后 禁言M分钟；到时禁言，时长到自动解禁
   const t = parseWhen(raw, Date.now());
-  if (!t) return sendReply(event, '❌ 时间格式：时间段 HH:MM-HH:MM（每天重复） 或 N分钟/N小时 后禁言。');
+  if (!t) return sendReply(event, '时间格式：时间段 HH:MM-HH:MM（每天重复） 或 N分钟/N小时 后禁言。');
   const durMin = (arg.match(/禁言\s*(\d+)\s*分/) || arg.match(/(\d+)\s*分$/))?.[1] || 10;
   const durSec = Number(durMin) * 60;
   const task = { id: 'T' + (schSeq++), type: 'mute', runAt: t.runAt, repeatDaily: t.repeatDaily, group_id: gid, user_id: target, duration: durSec };
   schTasks.push(task);
   schSave();
-  return sendReply(event, `⏰ 已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 禁言 ${durMin} 分钟。`);
+  return sendReply(event, `已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 禁言 ${durMin} 分钟。`);
 }
 
 // 时间段禁言：在 HH:MM-HH:MM 窗口内禁言（时长覆盖到结束，自动解禁），每天重复
@@ -184,7 +184,7 @@ async function schTick() {
   for (const t of due) {
     try {
       if (t.type === 'remind') {
-        const msg = [segText(`⏰ 定时提醒：${t.content}`)];
+        const msg = [segText(`定时提醒：${t.content}`)];
         if (t.group_id) await callApi('send_group_msg', { group_id: t.group_id, message: msg });
         else await callApi('send_private_msg', { user_id: t.user_id, message: msg });
       } else if (t.type === 'mute') {

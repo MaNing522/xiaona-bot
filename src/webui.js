@@ -3144,7 +3144,7 @@ async function route(req, res, url) {
     if (!/^\d{5,14}$/.test(String(qq))) return sendJSON(res, 400, { error: 'QQ 号格式错误' });
     const r = perm.requestAuth(String(qq));
     if (r.ok && notifyOwner) {
-      notifyOwner(`🔔 收到授权申请：QQ ${qq}\n主人请回复：\n#授权 ${qq}   同意\n#拒绝授权 ${qq}   拒绝`).catch(() => {});
+      notifyOwner(`收到授权申请：QQ ${qq}\n主人请回复：\n#授权 ${qq}   同意\n#拒绝授权 ${qq}   拒绝`).catch(() => {});
     }
     return sendJSON(res, 200, { ok: r.ok, msg: r.msg, pending: perm.listPending() });
   }
