@@ -8,6 +8,9 @@ commands:
   xn:
     description: 私聊小钠
     usage: /xn <内容>
+  hub:
+    description: 返回登录服
+    usage: /hub
   xiaona:
     description: 小钠桥管理命令
     usage: /xiaona <list|on|off|mcto|tomc> ...

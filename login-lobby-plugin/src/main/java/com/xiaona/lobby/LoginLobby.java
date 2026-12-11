@@ -10,11 +10,15 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import net.kyori.adventure.text.Component;
@@ -59,8 +63,11 @@ import org.bukkit.plugin.java.JavaPlugin;
  * - 快捷栏第 7 格地图画：赞赏码
  */
 public final class LoginLobby extends JavaPlugin implements Listener {
+    private static final long IP_TRUST_MS = 7L * 24 * 60 * 60 * 1000;
     private final Set<UUID> ready = new HashSet<>();
     private final Set<UUID> sending = new HashSet<>();
+    private final Map<String, Long> trustedIps = new ConcurrentHashMap<>();
+    private File ipTrustFile;
     private World world;
     private byte[] donatePixels;
 
@@ -82,6 +89,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         border.setWarningDistance(0);
         buildPlatform();
         donatePixels = loadDonateImage();
+        loadIpTrust();
         getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::tick, 20L, 10L);
@@ -100,6 +108,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     public void onJoin(PlayerJoinEvent e) {
         enterLimbo(e.getPlayer());
         e.getPlayer().sendTitle("§b请先登录", "§7/login 或 /register", 10, 80, 20);
+        Bukkit.getScheduler().runTaskLater(this, () -> tryIpAutoLogin(e.getPlayer()), 20L);
     }
 
     @EventHandler
@@ -182,6 +191,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
                 continue;
             }
             if (ready.add(p.getUniqueId())) {
+                rememberIp(p);
                 p.showTitle(Title.title(
                         Component.text("登录成功", NamedTextColor.GREEN),
                         Component.text("点击下界之星进入主服", NamedTextColor.GRAY)));
@@ -205,12 +215,117 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         try {
             Plugin plux = Bukkit.getPluginManager().getPlugin("PluxLogin");
             if (plux == null || !plux.isEnabled()) return false;
-            Object session = plux.getClass().getMethod("getPlayerSession", UUID.class)
-                    .invoke(plux, p.getUniqueId());
+            Object session = sessionOf(plux, p);
             if (session == null) return false;
             return Boolean.TRUE.equals(session.getClass().getMethod("isLoggedIn").invoke(session));
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    private Object sessionOf(Plugin plux, Player p) throws Exception {
+        return plux.getClass().getMethod("getPlayerSession", UUID.class)
+                .invoke(plux, p.getUniqueId());
+    }
+
+    private void tryIpAutoLogin(Player p) {
+        if (!p.isOnline() || !p.getWorld().equals(world) || isLoggedIn(p)) return;
+        String ip = realIp(p);
+        if (ip == null || !isIpTrusted(p, ip)) return;
+
+        Plugin plux = Bukkit.getPluginManager().getPlugin("PluxLogin");
+        if (plux == null || !plux.isEnabled()) return;
+        try {
+            Object session = sessionOf(plux, p);
+            if (session == null) {
+                // PluxLogin 的会话可能比 PlayerJoinEvent 晚一拍创建
+                if (p.getTicksLived() < 120) {
+                    Bukkit.getScheduler().runTaskLater(this, () -> tryIpAutoLogin(p), 20L);
+                }
+                return;
+            }
+            Object database = plux.getClass().getMethod("getDatabaseManager").invoke(plux);
+            Object registered = database.getClass().getMethod("isPlayerRegistered", UUID.class)
+                    .invoke(database, p.getUniqueId());
+            if (!Boolean.TRUE.equals(registered)) return;
+
+            Object auth = plux.getClass().getMethod("getAuthenticationService").invoke(plux);
+            auth.getClass().getMethod("completeAuthentication", Player.class, session.getClass())
+                    .invoke(auth, p, session);
+            rememberIp(p);
+            p.sendMessage(Component.text("同 IP 一周内免登录，已自动登录", NamedTextColor.GREEN));
+        } catch (Throwable t) {
+            getLogger().warning("IP 自动登录失败 " + p.getName() + "：" + t.getMessage());
+        }
+    }
+
+    private boolean isIpTrusted(Player p, String ip) {
+        String key = trustKey(p, ip);
+        Long last = trustedIps.get(key);
+        if (last == null) return false;
+        if (System.currentTimeMillis() - last > IP_TRUST_MS) {
+            trustedIps.remove(key);
+            saveIpTrust();
+            return false;
+        }
+        return true;
+    }
+
+    private static String trustKey(Player p, String ip) {
+        return ip + "|" + p.getUniqueId();
+    }
+
+    private String realIp(Player p) {
+        try {
+            java.net.InetSocketAddress address = p.getAddress();
+            if (address == null || address.getAddress() == null) return null;
+            String ip = address.getAddress().getHostAddress();
+            if (ip.startsWith("127.") || ip.equals("0:0:0:0:0:0:0:1")) return null;
+            return ip;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void rememberIp(Player p) {
+        String ip = realIp(p);
+        if (ip == null) return;
+        trustedIps.put(trustKey(p, ip), System.currentTimeMillis());
+        saveIpTrust();
+    }
+
+    private void loadIpTrust() {
+        ipTrustFile = new File(getDataFolder(), "ip-trust.txt");
+        if (!ipTrustFile.isFile()) return;
+        try {
+            for (String line : Files.readAllLines(ipTrustFile.toPath(), StandardCharsets.UTF_8)) {
+                int split = line.indexOf(' ');
+                if (split <= 0) continue;
+                long ts = Long.parseLong(line.substring(0, split));
+                String ip = line.substring(split + 1).trim();
+                if (!ip.isEmpty() && System.currentTimeMillis() - ts <= IP_TRUST_MS) {
+                    trustedIps.put(ip, ts);
+                }
+            }
+        } catch (Throwable t) {
+            getLogger().warning("IP 免登录记录加载失败：" + t.getMessage());
+        }
+    }
+
+    private void saveIpTrust() {
+        if (ipTrustFile == null) ipTrustFile = new File(getDataFolder(), "ip-trust.txt");
+        try {
+            getDataFolder().mkdirs();
+            StringBuilder text = new StringBuilder();
+            for (Map.Entry<String, Long> entry : trustedIps.entrySet()) {
+                text.append(entry.getValue()).append(' ').append(entry.getKey()).append('\n');
+            }
+            File temp = new File(ipTrustFile.getParentFile(), ipTrustFile.getName() + ".tmp");
+            Files.writeString(temp.toPath(), text.toString(), StandardCharsets.UTF_8);
+            Files.move(temp.toPath(), ipTrustFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (Throwable t) {
+            getLogger().warning("IP 免登录记录保存失败：" + t.getMessage());
         }
     }
 

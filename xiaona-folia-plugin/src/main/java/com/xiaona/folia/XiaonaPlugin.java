@@ -41,6 +41,11 @@ public class XiaonaPlugin extends JavaPlugin {
         BotState.init(getLogger());
         BotState.log("小钠桥插件初始化中 ...");
         try {
+            getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
+        } catch (Throwable ignored) {
+            // 其他插件可能已注册同一通道
+        }
+        try {
             config = Config.load(getDataFolder().toPath());
             migrateLegacySecret();
             if (!config.enabled) {
@@ -219,6 +224,26 @@ public class XiaonaPlugin extends JavaPlugin {
         if (xn != null) xn.setExecutor(this::onXn);
         PluginCommand manage = getCommand("xiaona");
         if (manage != null) manage.setExecutor(this::onManage);
+        PluginCommand hub = getCommand("hub");
+        if (hub != null) hub.setExecutor(this::onHub);
+    }
+
+    private boolean onHub(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage("该命令仅玩家可用。");
+            return true;
+        }
+        try {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+            out.writeUTF("Connect");
+            out.writeUTF("login");
+            p.sendPluginMessage(this, "BungeeCord", bytes.toByteArray());
+            p.sendMessage("正在前往登录服...");
+        } catch (Throwable t) {
+            p.sendMessage("无法连接登录服：" + t.getMessage());
+        }
+        return true;
     }
 
     private boolean onXn(CommandSender sender, Command command, String label, String[] args) {
