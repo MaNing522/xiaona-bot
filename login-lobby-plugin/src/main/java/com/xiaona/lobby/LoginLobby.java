@@ -60,6 +60,7 @@ import org.bukkit.plugin.java.JavaPlugin;
  */
 public final class LoginLobby extends JavaPlugin implements Listener {
     private final Set<UUID> ready = new HashSet<>();
+    private final Set<UUID> sending = new HashSet<>();
     private World world;
     private byte[] donatePixels;
 
@@ -81,6 +82,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         border.setWarningDistance(0);
         buildPlatform();
         donatePixels = loadDonateImage();
+        getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::tick, 20L, 10L);
         Bukkit.getScheduler().runTaskLater(this, this::importAuthMe, 200L);
@@ -103,6 +105,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         ready.remove(e.getPlayer().getUniqueId());
+        sending.remove(e.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -216,6 +219,8 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             p.sendMessage(Component.text("请先登录：/login 或 /register", NamedTextColor.RED));
             return;
         }
+        if (!sending.add(p.getUniqueId())) return;
+        Bukkit.getScheduler().runTaskLater(this, () -> sending.remove(p.getUniqueId()), 100L);
         sendToMain(p);
     }
 
