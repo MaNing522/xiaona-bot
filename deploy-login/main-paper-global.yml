@@ -115,7 +115,9 @@ proxies:
   proxy-protocol: false
   velocity:
     enabled: true
-    online-mode: true
+    # Velocity 是离线模式，这里必须同步为 false：
+    # 否则 Paper 会在登录前找 Mojang 补皮肤属性，离线/中文名必然 429 或查不到
+    online-mode: false
     secret: '<与 velocity/forwarding.secret 一致，不要提交真实值>'
 scoreboards:
   save-empty-scoreboard-teams: true
