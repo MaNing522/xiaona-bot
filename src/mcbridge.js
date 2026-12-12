@@ -54,6 +54,39 @@ const DUP_MAP_MAX = 1000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 成就英文名 → 中文名（由 1.21.11 的 en_us / zh_cn 对照生成） */
+const ADVANCEMENT_ZH = (() => {
+    try {
+        const p = new URL('./lang/advancement-zh.json', import.meta.url);
+        return JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch {
+        return {};
+    }
+})();
+
+const ADV_FRAMES = [
+    [/^(.+?)\s+has made the advancement\s+\[(.+)\]$/, '取得了进度'],
+    [/^(.+?)\s+has completed the challenge\s+\[(.+)\]$/, '完成了挑战'],
+    [/^(.+?)\s+has reached the goal\s+\[(.+)\]$/, '达成了目标'],
+];
+
+/**
+ * 1.21.11 服务端推来的成就播报里进度名是英文（外层可能已经是中文），
+ * 按对照表把名字换成中文；认不出的原样保留。
+ */
+export function translateAdvancement(text) {
+    const s = String(text || '');
+    const zhName = (n) => ADVANCEMENT_ZH[n.trim()] || n;
+    for (const [re, frame] of ADV_FRAMES) {
+        const m = s.match(re);
+        if (m) return `${m[1]} ${frame}[${zhName(m[2])}]`;
+    }
+    return s.replace(/\[([^[\]]{1,120})\]/g, (m, n) => {
+        const zh = ADVANCEMENT_ZH[n.trim()];
+        return zh ? `[${zh}]` : m;
+    });
+}
+
 /** 读整型环境变量：留空/非法 → 用默认值；显式写 0 保留（表示关闭该项） */
 function intEnv(name, dflt) {
     const raw = (process.env[name] || '').trim();
@@ -760,7 +793,8 @@ async function onEvent(ev) {
     // 死亡消息 / 成就播报：文本已是完整句子（含玩家名），直接整条转发
     if (ev.type === 'death' || ev.type === 'advancement') {
         const tag = ev.type === 'death' ? '💀' : '🏆';
-        await toBridgeGroup(`${cfg.prefixMc} ${tag} ${ev.text}`, { system: true });
+        const text = ev.type === 'advancement' ? translateAdvancement(ev.text) : ev.text;
+        await toBridgeGroup(`${cfg.prefixMc} ${tag} ${text}`, { system: true });
         return;
     }
 
