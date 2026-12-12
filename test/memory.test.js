@@ -291,15 +291,15 @@ describe('超时清理', () => {
   });
 });
 
-describe('memoryContext({ withHistory:false }) / historyContext（历史交给 agent 自己拉）', () => {
-  it('关掉历史后不再注入【最近对话】，长期记忆仍在', () => {
+describe('memoryContext 自动带上最近对话 / historyContext（供 read_history 拉更早记录）', () => {
+  it('最近对话与长期记忆一起注入，避免模型断片', () => {
     initMemory(dir);
     addMemory('u:10001', '他喜欢猫');
     recordMessage('u:10001', 'user', '上次说的那件事', { name: '小明', qq: '10001', scene: 'g:1' });
-    const ctx = memoryContext('u:10001', undefined, { withHistory: false });
+    const ctx = memoryContext('u:10001');
     expect(ctx).toContain('【长期记忆】');
-    expect(ctx).not.toContain('【最近对话】');
-    expect(ctx).not.toContain('上次说的那件事');
+    expect(ctx).toContain('【最近对话】');
+    expect(ctx).toContain('上次说的那件事');
   });
 
   it('historyContext 只给最近对话，并按条数截断', () => {

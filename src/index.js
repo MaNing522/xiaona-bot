@@ -353,9 +353,6 @@ const sendQueues = new Map();
 // 而是在下一次请求模型前作为「引导」追加进当前对话（正常 agent 的 steering）；
 // 别人的消息留在收件箱里，等这一轮结束后按到达顺序处理。
 const aiSessions = new Map();
-// 被打断（超时 / 喊停 / 报错）后记下是谁：这个人 10 分钟内的下一轮自动带上最近对话。
-// 单独存而不是塞进会话对象 —— 喊停会清空收件箱，会话对象紧接着就被回收了。
-const lastInterrupted = new Map();
 
 /**
  * 单轮 AI 的总超时（config.json 的 ai.runTimeoutSec，默认 120 秒）。
@@ -421,12 +418,6 @@ async function runAiTurn(s, job) {
     // 本轮消息 / 被引导进来的消息（既追加给模型，也留一份给 runAI 写记忆）
     let jobs = [job];
     const steered = [];
-    // 上一轮被打断（超时 / 喊停 / 报错）后，同一个人这一轮直接把最近对话也给模型，
-    // 不指望它自己想起来 read_history —— 用户要的是"接着刚才的说"。
-    const uid = String(job.uid);
-    const interruptedAt = lastInterrupted.get(uid) || 0;
-    const resumeAfterInterrupt = interruptedAt > 0 && Date.now() - interruptedAt < 10 * 60 * 1000;
-    lastInterrupted.delete(uid);
     try {
         ticket = await acquire({
             userId: job.uid,
@@ -465,14 +456,9 @@ async function runAiTurn(s, job) {
         const timedOut = new Promise((_, reject) => {
             ac.signal.addEventListener('abort', () => reject(new Error('AI_RUN_TIMEOUT')), { once: true });
         });
-        await Promise.race([runAI(jobs, steered, ac.signal, steer, { includeHistory: resumeAfterInterrupt }), timedOut]);
+        await Promise.race([runAI(jobs, steered, ac.signal, steer), timedOut]);
     } catch (e) {
         const why = ac.signal.reason && ac.signal.reason.message;
-        // 这一轮被打断：记住是谁，下一轮把最近对话自动带上（见 resumeAfterInterrupt）；
-        // 顺手清掉超过 10 分钟的旧记录，避免 Map 越堆越大
-        const now = Date.now();
-        for (const [k, t] of lastInterrupted) if (now - t > 10 * 60 * 1000) lastInterrupted.delete(k);
-        lastInterrupted.set(String(job.uid), now);
         if (why === 'SHUTUP') {
             logger.info(`[AI] ${s.ckey} 对方要求别说话，本轮已中止`);
         } else if (ac.signal.aborted) {
@@ -3174,7 +3160,7 @@ async function onPoke(event) {
         const memKey = memoryKeyOf(event, meta.name);
         const r = await aiReply({
             metaLine: `[当前对话:${gid ? '群聊' : '私信'}|对话ID:${gid || uid}][名称:${meta.name}| QQ:${uid}|身份:${tier.name}|好感度:${perm.getFavor(uid)}%|群头衔:${meta.title}]消息内容:[ （${meta.name} 戳了你一下，没说话）]`,
-            memory: memoryContext(memKey, undefined, { withHistory: false }),
+            memory: memoryContext(memKey),
             role,
             allowSearch: false,
             allowVoice: false,
@@ -3851,10 +3837,9 @@ async function onMessage(event) {
 /**
  * 把一条 QQ 消息整理成 AI 需要的上下文（昵称 / 元数据行 / 记忆键 / 图片）。
  * 正常消息和运行中被「引导」进来的消息都走这里，保证模型看到的信息一致。
- * @param {object} [opts] { withHistory }：上一轮被打断过时，把「最近对话」一起注入
  * @returns {Promise<object|null>} null = 这条不该参与 AI（如对方是机器人）
  */
-async function prepareAiJob(job, { withHistory = false } = {}) {
+async function prepareAiJob(job) {
     const { event, userInput } = job;
     const meta = await getMemberMeta(event);
     // 对方是机器人：默认不接话（两个机器人互相刷屏没意义，也容易被判刷屏）。BOT_REPLY=true 可放开
@@ -3867,7 +3852,7 @@ async function prepareAiJob(job, { withHistory = false } = {}) {
     // 引用别人语音后要求转写：识别结果补在正文后面（被引用的那条不在 event.message 里）
     if (job.voiceText && !aiInput.includes(job.voiceText)) aiInput = `${aiInput}\n[语音转写]${job.voiceText}`;
     const metaLine = buildMetaLine(event, meta, wasAtBot(event.message), aiInput, await chatSourceForAi(event));
-    // 记忆按「人」存（QQ 号 / 游戏名），不按会话；聊天记录不再自动注入，AI 需要时自己用 read_history 拉
+    // 记忆按「人」存（QQ 号 / 游戏名），不按会话；最近对话每轮自动带上，更早的由 AI 用 read_history 拉
     const memKey = memoryKeyOf(event, meta.name);
     return {
         ...job,
@@ -3875,7 +3860,7 @@ async function prepareAiJob(job, { withHistory = false } = {}) {
         metaLine,
         memKey,
         memScene: memorySceneOf(event),
-        mem: memoryContext(memKey, undefined, { withHistory }),
+        mem: memoryContext(memKey),
         // 本条消息里的图片：交给 AI 自主决定是否调用 analyze_image 识别
         imgs: imageSegmentsOf(event.message),
     };
@@ -3915,8 +3900,7 @@ async function tiebaNoteFor(event, targetQq) {
 
 // AI 回复主流程（含搜索/语音/多条回复）
 // jobs：本轮要处理的消息（首条 + 同一个人连发的几条）；steered：运行中被引导进来的消息
-// opts.includeHistory：上一轮被打断过，这次把「最近对话」一并注入（默认不注入，靠 AI 自己 read_history）
-async function runAI(jobs, steered = [], signal = null, steer = null, { includeHistory = false } = {}) {
+async function runAI(jobs, steered = [], signal = null, steer = null) {
     // 没配 AI_API_KEY：AI 对话整体停用（启动时已提示，这里静默跳过，不在群里刷屏）
     if (!AI_ENABLED) return;
     if (signal && signal.aborted) return;
@@ -3955,12 +3939,14 @@ async function runAI(jobs, steered = [], signal = null, steer = null, { includeH
         rememberUsers(shutup ? [...prepared, ...steered] : prepared.slice(0, 1));
     };
     try {
-        logger.info('🤖 AI 决策中...');
         for (const j of jobs) {
-            const p = await prepareAiJob(j, { withHistory: includeHistory && !prepared.length });
+            const p = await prepareAiJob(j);
             if (p) prepared.push(p);
         }
         if (!prepared.length) return;
+        // 日志直接标出这轮有没有带上最近对话，排查“丢上下文”时一眼能看出来
+        const hadHistory = prepared[0].mem.includes('【最近对话】');
+        logger.info(`🤖 AI 决策中...${hadHistory ? '（已注入最近对话）' : '（无最近对话）'}`);
 
         const imgs = prepared.flatMap((p) => p.imgs);
         // 统计：这一轮确实把消息交给了 AI，记一次「唤起」
@@ -4179,8 +4165,9 @@ async function askAiFromMcInner(key, player, text, isPrivate) {
     // 记忆按人：绑过 QQ 的和他 QQ 上的记忆共用一份（同一个人），没绑的用游戏名
     const mcMemKey = mcQq ? 'u:' + mcQq : 'n:' + player;
     const mcScene = 'mc:' + player;
+    // 先取上下文再记这句：历史里放之前的对话，本轮这句只作为 user 消息出现一次，别重复
+    const mem = memoryContext(mcMemKey);
     recordMessage(mcMemKey, 'user', text, { name: player, qq: mcQq || '', scene: mcScene });
-    const mem = memoryContext(mcMemKey, undefined, { withHistory: false });
 
     // 游戏玩家没有 QQ 号，用玩家名当 user（同样是稳定的"同一个人"标识，照样能吃到缓存隔离）
     const mcRole = perm.role(mcQq || '');
