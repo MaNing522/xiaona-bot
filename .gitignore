@@ -65,3 +65,8 @@ deploy-login/velocity/forwarding.secret
 xiaona-restart-plugin/build/
 xiaona-restart-plugin/.gradle/
 xiaona-restart-plugin/libs/
+
+# ---------- 登录服插件构建产物 ----------
+login-lobby-plugin/build/
+login-lobby-plugin/.gradle/
+login-lobby-plugin/LoginLobby-*.jar

@@ -22,6 +22,24 @@ public final class RestartPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         getLogger().info("小钠重启助手已加载：/xnrestart <main|login>");
+        // 主服 tick 循环跑起来（= 完全开启）5 秒后清掉“维护中”标记，登录服随即恢复放行
+        try {
+            Bukkit.getGlobalRegionScheduler().runDelayed(this, task -> clearMainClosedFlag(), 100L);
+        } catch (Throwable t) {
+            Thread th = new Thread(() -> {
+                try { Thread.sleep(8000L); } catch (InterruptedException ignored) { }
+                clearMainClosedFlag();
+            }, "xiaona-restart-flag");
+            th.setDaemon(true);
+            th.start();
+        }
+    }
+
+    private void clearMainClosedFlag() {
+        try {
+            File f = new File(Bukkit.getWorldContainer(), "main-restarting.flag");
+            if (f.isFile() && f.delete()) getLogger().info("主服已完全开启，维护标记已清除。");
+        } catch (Throwable ignored) { }
     }
 
     @Override
@@ -36,6 +54,9 @@ public final class RestartPlugin extends JavaPlugin {
         if ("main".equals(what)) {
             try {
                 Files.writeString(new File(root, "restart-main.flag").toPath(),
+                        Long.toString(System.currentTimeMillis()));
+                // 同时立起“维护中”标记：从收到命令起登录服就不再放人，直到主服完全开启
+                Files.writeString(new File(root, "main-restarting.flag").toPath(),
                         Long.toString(System.currentTimeMillis()));
             } catch (IOException e) {
                 sender.sendMessage("写重启标记失败：" + e.getMessage());

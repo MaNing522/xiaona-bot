@@ -64,6 +64,8 @@ echo "${LOGIN_PID}" > login.pid
 sleep 2
 
 rm -f restart-main.flag
+# 主服启动/运行期间登录服先显示“已关闭”，主服完全开启后由 xiaona-restart 插件删除
+echo "[$(date '+%F %T')] 主服启动中" > main-restarting.flag
 while :; do
     echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
     ${JAVA} \
@@ -76,6 +78,9 @@ while :; do
         -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
         -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
         -jar leaves-1.21.11-160.jar nogui
+
+    # 主服退出（正常关闭 / 崩溃）后立刻恢复“维护中”标记，等下一次完全开启再清除
+    echo "[$(date '+%F %T')] 主服已退出" > main-restarting.flag
 
     if [ -f restart-main.flag ]; then
         rm -f restart-main.flag
