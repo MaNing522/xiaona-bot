@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import dotenv from 'dotenv';
-import { textToSpeech, cleanVoiceCache, ttsProvider, stripEmoji } from './tts.js';
+import { textToSpeech, cleanVoiceCache, ttsProvider } from './tts.js';
 import { getSearchContext, isSearchEnabled, searchSettings } from './search.js';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
 import { logger, setLogLevel } from './logger.js';
@@ -735,7 +735,6 @@ function buildChatRules({ allowSkip = false, allowVoice = false, allowImage = fa
     let p = `【聊天规则】
 - 你能调用工具来"做事"（已按身份开放对应权限）。需要实时信息或查询数据时**直接调用工具**，不要凭空编造；不需要就别调。查到结果后，用你自己的口吻自然回话，别提"我调用了工具/搜索结果"。
 - **工具是内部动作**：需要查就直接调用，不要在调用前先发一句"我查一下/让我看看"——工具结果回来后直接给最终答复。只有确实要花很久（比如进服务器、走远路）时，才在最终答复里顺带说明。
-- 回复只用纯文本：不要用 emoji 表情符号（客户端里会显示成方块或乱码），也不要用颜文字。
 - **任何** Minecraft 服务器查询都用 \`mc_status\`：问"你自己连的服"→不填 address；问某个具体服务器（给了地址，比如 xxx.com、ip:端口）→填 address。**自己的服、别人的服，一律走 mc_status，绝不要用 web_search 去搜。**
 - 本服玩家的数据（时长/活跃度等）→ \`player_query\`。只有**外部公开的实时信息**（天气、新闻、比分、汇率…）才用 \`web_search\`。
 - **只查当前要查的东西**：历史记录里提过的服务器/玩家不要顺手重复再查，也别一条里塞多个查询。
@@ -1341,7 +1340,7 @@ const PROFANITY_FIX = [
 ];
 
 function sanitizeOutgoing(text) {
-    let out = stripEmoji(String(text ?? ''));
+    let out = String(text ?? '');
     let hit = false;
     for (const [re, to] of PROFANITY_FIX) {
         if (out.search(re) >= 0) {
