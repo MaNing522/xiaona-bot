@@ -210,7 +210,7 @@ body{
         </button>
         <div class="chat-title">
           <div class="chat-name" id="chatName">小钠</div>
-          <div class="chat-status"><i class="dot" id="connDot"></i><span id="chatStatus">在线 · 网页直聊</span></div>
+          <div class="chat-status"><i class="dot" id="connDot"></i><span id="chatStatus">在线 · 网页私聊</span></div>
         </div>
       </div>
       <div class="head-actions">
@@ -364,7 +364,7 @@ body{
   function renderConvs() {
     var q = searchEl.value.trim().toLowerCase();
     listEl.innerHTML = '';
-    var aiItem = { key: AI_KEY, name: '小钠', kind: 'ai', lastText: '网页直聊 · AI 对话', lastAt: 0, unread: 0 };
+    var aiItem = { key: AI_KEY, name: '小钠', kind: 'ai', lastText: '网页私聊 · AI 对话', lastAt: 0, unread: 0 };
     var items = convList.slice();
     if (!q || aiItem.name.toLowerCase().indexOf(q) >= 0) items.unshift(aiItem);
 
@@ -454,7 +454,7 @@ body{
   function updateHead(name, kind, connected) {
     document.getElementById('chatName').textContent = name;
     var st = document.getElementById('chatStatus');
-    if (kind === 'ai') st.textContent = '在线 · 网页直聊（不经过 QQ）';
+    if (kind === 'ai') st.textContent = '在线 · 网页私聊（不经过 QQ）';
     else st.textContent = (kind === 'group' ? '群聊' : '私聊') + (connected === false ? ' · 机器人未连接' : ' · 实时同步');
     var dot = document.getElementById('connDot');
     dot.classList.toggle('off', connected === false);
@@ -501,7 +501,7 @@ body{
 
   function showAiHistory() {
     if (!aiShown.length) {
-      aiShown.push({ dir: 'in', text: '你好呀，我是小钠。这里是网页直聊，登录后就能用。' });
+      aiShown.push({ dir: 'in', text: '你好呀，我是小钠。这里是网页私聊，不经过 QQ，回复会逐字显示。' });
       aiShown.push({ dir: 'in', text: '左边会列出机器人收到的群聊和私聊，点开就能看，也能直接在这里回消息。' });
     }
     aiShown.forEach(function (m, i) {
@@ -573,6 +573,52 @@ body{
     input.focus();
   }
 
+  /* 流式里的正文可能夹着 【REPLY:是】【VOICE:是】 这类标记，显示时先摘掉 */
+  function cleanStream(s) {
+    return String(s || '').replace(/[【\[]\s*(REPLY|VOICE)\s*[:：][^】\]]*[】\]]/gi, '');
+  }
+
+  /* 网页私聊的流式接口：SSE 逐段回调，走 POST 所以用 fetch + ReadableStream 自己解析 */
+  function streamTrial(body, onEvent) {
+    return fetch('/api/trial/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(function (r) {
+      if (r.status === 401) { location.href = '/login'; throw new Error('未登录'); }
+      var ct = r.headers.get('Content-Type') || '';
+      if (ct.indexOf('text/event-stream') < 0) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error(j.error || ('HTTP ' + r.status));
+        });
+      }
+      var reader = r.body.getReader();
+      var dec = new TextDecoder();
+      var buf = '';
+      function pump() {
+        return reader.read().then(function (res) {
+          if (res.done) return;
+          buf += dec.decode(res.value, { stream: true });
+          var i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            var chunk = buf.slice(0, i);
+            buf = buf.slice(i + 2);
+            var lines = chunk.split('\n');
+            for (var k = 0; k < lines.length; k++) {
+              var line = lines[k];
+              if (line.indexOf('data:') !== 0) continue;
+              var j;
+              try { j = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+              onEvent(j);
+            }
+          }
+          return pump();
+        });
+      }
+      return pump();
+    });
+  }
+
   function sendAi(text) {
     aiBusy = true;
     sendBtn.disabled = true;
@@ -581,18 +627,54 @@ body{
     aiShown.push({ dir: 'out', text: text });
     addRow({ side: 'me', avatarName: '钠', text: text, kind: 'ai', time: Date.now() });
     setTyping(true);
-    postJSON('/api/trial/chat', { text: text }).then(function (j) {
-      setTyping(false);
-      if (j.heard) addSys('语音识别：' + j.heard);
-      var reply = String(j.reply || '');
-      if (reply) {
+
+    var bubble = null;     // 小钠这条气泡，收到第一段正文才创建
+    var buf = '';          // 已收到的正文（含未清理的标记）
+    var heard = '';        // 语音识别结果
+    var failure = '';
+
+    function showStream() {
+      var stick = nearBottom();
+      if (!bubble) {
+        setTyping(false);
+        bubble = addRow({ side: 'na', avatarName: '小钠', text: '', kind: 'ai', time: Date.now() });
+      }
+      bubble.textContent = cleanStream(buf);
+      if (stick) scrollBottom();
+    }
+
+    streamTrial({ text: text }, function (ev) {
+      if (ev.t === 'heard') heard = String(ev.text || '');
+      else if (ev.t === 'delta') { buf += String(ev.text || ''); showStream(); }
+      else if (ev.t === 'reset') { buf = ''; if (bubble) bubble.textContent = ''; }
+      else if (ev.t === 'done') {
+        setTyping(false);
+        if (heard) addSys('语音识别：' + heard);
+        var reply = String(ev.reply || '');
+        if (!reply) {
+          if (bubble) bubble.textContent = '（小钠没有回复）';
+          return;
+        }
+        if (!bubble) {
+          bubble = addRow({ side: 'na', avatarName: '小钠', text: reply, kind: 'ai', time: Date.now() });
+        } else {
+          // 用服务端清理过的最终文本覆盖，标记/多余空白不会留在气泡里
+          bubble.textContent = reply;
+        }
         aiShown.push({ dir: 'in', text: reply });
-        addRow({ side: 'na', avatarName: '小钠', text: reply, kind: 'ai', time: Date.now() });
+      } else if (ev.t === 'error') {
+        failure = String(ev.error || '未知错误');
       }
     }).catch(function (e) {
+      failure = failure || (e && e.message ? e.message : '网络错误');
+    }).then(function () {
       setTyping(false);
-      addSys('没发出去：' + e.message);
-    }).then(finish);
+      if (failure) {
+        if (bubble) { bubble.textContent = '没回成：' + failure; }
+        else addSys('没发出去：' + failure);
+      }
+      finish();
+    });
   }
 
   function sendReal(key, text) {

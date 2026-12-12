@@ -280,11 +280,83 @@ export function extractTextToolCalls(content, tools = []) {
 }
 
 /**
+ * 读 OpenAI 兼容的 SSE 流：边收边把正文增量交给 onDelta，同时把 tool_calls 拼回完整。
+ * 返回值与非流式一致（content / tool_calls / finishReason），另外多一个 streamed 标记。
+ */
+async function readChatStream(res, onDelta, tools) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const calls = new Map();
+  let buf = '';
+  let content = '';
+  let finishReason = '';
+  let emitted = false;
+
+  // tool_calls 在流里是分片到达的：按 index 累积 id / 名字 / 参数字符串
+  const mergeCall = (tc) => {
+    const idx = Number.isFinite(tc.index) ? tc.index : calls.size;
+    let cur = calls.get(idx);
+    if (!cur) {
+      cur = { id: '', type: 'function', function: { name: '', arguments: '' } };
+      calls.set(idx, cur);
+    }
+    if (tc.id) cur.id = String(tc.id);
+    const fn = tc.function || {};
+    if (fn.name) cur.function.name = String(fn.name);
+    if (fn.arguments) cur.function.arguments += String(fn.arguments);
+  };
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).replace(/\r$/, '');
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let j;
+      try { j = JSON.parse(payload); } catch { continue; }
+      const ch = j && j.choices && j.choices[0];
+      if (!ch) continue;
+      const d = ch.delta || {};
+      if (typeof d.content === 'string' && d.content) {
+        content += d.content;
+        emitted = true;
+        try { onDelta(d.content); } catch { /* 前端断开不影响本轮结果 */ }
+      }
+      if (Array.isArray(d.tool_calls)) for (const tc of d.tool_calls) mergeCall(tc);
+      if (ch.finish_reason) finishReason = String(ch.finish_reason);
+    }
+  }
+
+  const list = [...calls.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([i, c]) => ({
+      id: c.id || `call_${i}`,
+      type: 'function',
+      function: { name: c.function.name, arguments: c.function.arguments || '{}' },
+    }))
+    .filter((c) => c.function.name);
+  const structured = list.length ? list : null;
+  const parsed = extractTextToolCalls(content, tools);
+  return {
+    content: parsed.content,
+    tool_calls: structured || parsed.tool_calls,
+    finishReason,
+    streamed: emitted,
+  };
+}
+
+/**
  * 发一次对话补全请求，返回**完整的助手消息**（含 tool_calls），供 agent 工具循环使用。
  * tools 传入 OpenAI 兼容的工具定义数组时，模型可自主返回 tool_calls。
+ * 传 onDelta 则改用流式（SSE）：正文增量边收边回调，函数仍在流结束时返回完整结果。
  * @returns {Promise<{content:string, tool_calls:Array|null}>}
  */
-export async function chatCompletionRaw({ messages, temperature, maxTokens, timeoutMs = 60000, userId, tools, toolChoice, signal }) {
+export async function chatCompletionRaw({ messages, temperature, maxTokens, timeoutMs = 60000, userId, tools, toolChoice, signal, onDelta }) {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   // 外部取消（整轮超时/用户打断）与单次超时取并集：任一触发都立刻中断请求
   const reqSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -324,6 +396,11 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
     body.tools = tools;
     body.tool_choice = toolChoice || 'auto';
   }
+  // 流式：只有调用方给了 onDelta 才开，避免影响其它走非流式的调用
+  const wantStream = typeof onDelta === 'function';
+  if (wantStream) body.stream = true;
+  // 已经往外吐过字了就不能再重试/切备用，否则前端会看到重复内容
+  let streamedAny = false;
 
   /**
    * 向指定接口发一次请求。
@@ -370,6 +447,20 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
       throw new Error(`AI 请求失败 (${res.status})${detail ? '：' + detail : ''}`);
     }
 
+    // 流式：SSE 逐段解析，正文增量实时回调；tool_calls 由增量拼回完整
+    if (wantStream) {
+      try {
+        return await readChatStream(res, (d) => {
+          streamedAny = true;
+          onDelta(d);
+        }, tools);
+      } catch (e) {
+        // 已经吐过字就别再重试/切备用了（前端会看到重复内容）
+        if (streamedAny) throw e;
+        throw new Error(`AI 流式响应中断：${e && e.message ? e.message : e}`, { cause: e });
+      }
+    }
+
     const data = await res.json();
     if (!data.choices || data.choices.length === 0) throw new Error('AI 返回格式异常');
     const choice = data.choices[0];
@@ -395,6 +486,8 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
         primaryDownUntil = 0;
         return r;
       } catch (e) {
+        // 已经把部分正文流给前端了：不能再切备用，否则内容会重复
+        if (streamedAny) throw e;
         if (!fallback) throw e;
         logger.warn(`[AI] 主接口（${primary.model}）失败：${String(e.message).slice(0, 120)}；临时切到备用 ${fallback.model}`);
         primaryDownUntil = Date.now() + 5 * 60 * 1000;
@@ -403,6 +496,7 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
     try {
       return await sendTo(fallback);
     } catch (e) {
+      if (streamedAny) throw e;
       throw new Error(`主接口不可用，备用接口（${fallback.model}）也失败：${e.message}`, { cause: e });
     }
   }

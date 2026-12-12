@@ -706,6 +706,33 @@ function trialClientId(req, res) {
 }
 
 /**
+ * 网页私聊的输入解析：有文字就直接用；只有语音时先落临时文件交给识别。
+ * 内容不合法时抛错，调用方统一转成 400。
+ */
+async function trialInputText(body) {
+  let t = String((body && body.text) || '').trim();
+  const isVoice = !t && !!(body && body.audio);
+  if (isVoice) {
+    // 浏览器录的是 16k 单声道 WAV（前端已重采样），直接落临时文件交给 FunASR
+    const buf = Buffer.from(String(body.audio), 'base64');
+    if (!buf.length) throw new Error('语音内容为空');
+    if (buf.length > 12 * 1024 * 1024) throw new Error('录音太长了（最多 60 秒）');
+    const fmt = /^(wav|mp3|ogg|webm|m4a)$/i.test(String(body.format || '')) ? String(body.format).toLowerCase() : 'wav';
+    const tmp = path.join(os.tmpdir(), `xn-trial-${crypto.randomBytes(6).toString('hex')}.${fmt}`);
+    fs.writeFileSync(tmp, buf);
+    try {
+      t = String((await transcribe({ path: tmp, format: fmt })) || '').trim();
+    } finally {
+      try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉就算了 */ }
+    }
+    if (!t) throw new Error('语音没听清，再说一遍？');
+  }
+  if (!t) throw new Error('内容为空');
+  if (t.length > 500) throw new Error('太长了（最多 500 字）');
+  return { text: t, isVoice };
+}
+
+/**
  * 纯 HTML 模式：默认开启，网页只保留结构，不再下发 CSS。
  * 源文件里的 <style> / CSS 文件都保留，设置 XIAONA_PURE_HTML=0 即可恢复原样式。
  */
@@ -2816,45 +2843,87 @@ async function route(req, res, url) {
     return sendJSON(res, 200, { ok: true });
   }
 
-  // 网页直聊（原「私聊试用」）：必须登录，按所有者身份跑；不经过 QQ
+  // 网页私聊（原「私聊试用」）：必须登录，按所有者身份跑；不经过 QQ
   if (url.pathname === '/api/trial/chat' && req.method === 'POST') {
     const sess = sessionOf(req);
     if (!sess) return sendJSON(res, 401, { ok: false, error: '请先登录', login: true });
-    if (sess.role !== 'owner') return sendJSON(res, 403, { ok: false, error: '只有所有者可以使用网页直聊' });
+    if (sess.role !== 'owner') return sendJSON(res, 403, { ok: false, error: '只有所有者可以使用网页私聊' });
     if (!trialChat) return sendJSON(res, 503, { ok: false, error: '聊天未就绪（机器人还没起来）' });
     const cid = trialClientId(req, res);   // 每个浏览器一份内存历史，互不串
     const body = await readBody(req);
-    let t = String(body.text || '').trim();
-    const isVoice = !t && !!body.audio;
-    if (isVoice) {
-      // 浏览器录的是 16k 单声道 WAV（前端已重采样），直接落临时文件交给 FunASR
-      const buf = Buffer.from(String(body.audio), 'base64');
-      if (!buf.length) return sendJSON(res, 400, { ok: false, error: '语音内容为空' });
-      if (buf.length > 12 * 1024 * 1024) return sendJSON(res, 400, { ok: false, error: '录音太长了（最多 60 秒）' });
-      const fmt = /^(wav|mp3|ogg|webm|m4a)$/i.test(String(body.format || '')) ? String(body.format).toLowerCase() : 'wav';
-      const tmp = path.join(os.tmpdir(), `xn-trial-${crypto.randomBytes(6).toString('hex')}.${fmt}`);
-      fs.writeFileSync(tmp, buf);
-      try {
-        t = String((await transcribe({ path: tmp, format: fmt })) || '').trim();
-      } finally {
-        try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉就算了 */ }
-      }
-      if (!t) return sendJSON(res, 400, { ok: false, error: '语音没听清，再说一遍？' });
+    let input;
+    try {
+      input = await trialInputText(body);
+    } catch (e) {
+      return sendJSON(res, 400, { ok: false, error: e.message });
     }
-    if (!t) return sendJSON(res, 400, { ok: false, error: '内容为空' });
-    if (t.length > 500) return sendJSON(res, 400, { ok: false, error: '太长了（最多 500 字）' });
+    const t = input.text;
     try {
       const result = await trialChat(cid, t, { owner: true });
       const reply = typeof result === 'string' ? result : String((result && result.reply) || '');
       const voices = (result && Array.isArray(result.voices)) ? result.voices : [];
       if (!reply && !voices.length) return sendJSON(res, 502, { ok: false, error: '小钠没有返回内容' });
-      return sendJSON(res, 200, { ok: true, reply, heard: isVoice ? t : '', voices });
+      return sendJSON(res, 200, { ok: true, reply, heard: input.isVoice ? t : '', voices });
     } catch (e) {
       // 把失败原因原样带回前端展示（如「AI 请求失败 (401)：...」「AI 超时」）
       const reason = String((e && e.message) || e || '未知错误');
-      logger.warn(`[网页直聊] 这轮没回成：${reason}`);
+      logger.warn(`[网页私聊] 这轮没回成：${reason}`);
       return sendJSON(res, 502, { ok: false, error: reason });
     }
+  }
+
+  // 网页私聊的流式版本：SSE 逐字推送，前端边收边显示。
+  // 事件：{t:'open'} / {t:'heard',text} / {t:'delta',text} / {t:'reset'} / {t:'done',reply,voices} / {t:'error',error}
+  if (url.pathname === '/api/trial/chat/stream' && req.method === 'POST') {
+    const sess = sessionOf(req);
+    if (!sess) return sendJSON(res, 401, { ok: false, error: '请先登录', login: true });
+    if (sess.role !== 'owner') return sendJSON(res, 403, { ok: false, error: '只有所有者可以使用网页私聊' });
+    if (!trialChat) return sendJSON(res, 503, { ok: false, error: '聊天未就绪（机器人还没起来）' });
+    const cid = trialClientId(req, res);
+    const body = await readBody(req);
+    let input;
+    try {
+      input = await trialInputText(body);
+    } catch (e) {
+      return sendJSON(res, 400, { ok: false, error: e.message });
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      // 关掉反向代理的缓冲，否则字会攒成一坨再吐出来
+      'X-Accel-Buffering': 'no',
+    });
+    let closed = false;
+    req.on('close', () => { closed = true; });
+    const send = (obj) => {
+      if (closed) return;
+      try { res.write('data: ' + JSON.stringify(obj) + '\n\n'); } catch { closed = true; }
+    };
+    // 工具调用期间可能几十秒没有新字，定期发个注释行保活，免得代理掐断
+    const ping = setInterval(() => { if (!closed) { try { res.write(': ping\n\n'); } catch { closed = true; } } }, 15000);
+    send({ t: 'open' });
+    if (input.isVoice) send({ t: 'heard', text: input.text });
+
+    const onDelta = (text) => send({ t: 'delta', text });
+    // 模型这一轮其实在调工具：刚才流出去的是中途旁白，通知前端清掉
+    onDelta.reset = () => send({ t: 'reset' });
+
+    try {
+      const result = await trialChat(cid, input.text, { owner: true, onDelta });
+      const reply = typeof result === 'string' ? result : String((result && result.reply) || '');
+      const voices = (result && Array.isArray(result.voices)) ? result.voices : [];
+      send({ t: 'done', reply, voices });
+    } catch (e) {
+      const reason = String((e && e.message) || e || '未知错误');
+      logger.warn(`[网页私聊] 这轮没回成：${reason}`);
+      send({ t: 'error', error: reason });
+    } finally {
+      clearInterval(ping);
+      try { res.end(); } catch { /* 已断开 */ }
+    }
+    return;
   }
 
   // 公开数据：服务器主页轮询用。不返回密钥、群号、坐标等敏感信息。

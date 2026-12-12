@@ -208,7 +208,7 @@ footer{color:var(--sub);font-size:12.5px;text-align:center;margin-top:10px}
 .cnt{display:inline-block;min-width:1.5em;text-align:center;color:var(--accent);
   background:var(--hover);border-radius:6px;padding:0 7px;font-size:12.5px;font-weight:600}
 
-/* ---------- 私聊试用（内嵌聊天） ---------- */
+/* ---------- 网页私聊（内嵌聊天，流式输出） ---------- */
 /* 高度随窗口缩放：小窗口不至于挤扁，大窗口尽量铺满可见区域 */
 .chat{height:clamp(360px,68vh,1200px);overflow-y:auto;padding:14px;background:var(--chat-bg);border:1px solid var(--line);
   border-radius:8px;display:flex;flex-direction:column;gap:8px}
@@ -260,7 +260,7 @@ footer{color:var(--sub);font-size:12.5px;text-align:center;margin-top:10px}
       <button class="nav-item" data-tab="features"><span class="ico">🧩</span>功能</button>
       <button class="nav-item" data-tab="conv"><span class="ico">🗂️</span>会话设置</button>
       <button class="nav-item" data-tab="gcfg"><span class="ico">🌐</span>全局设置</button>
-      <button class="nav-item" data-tab="trial"><span class="ico">🧪</span>私聊试用</button>
+      <button class="nav-item" data-tab="trial"><span class="ico">🧪</span>网页私聊</button>
       <button class="nav-item active" data-tab="status"><span class="ico">⚙️</span>状态 / 帮助</button>
     </nav>
     <div class="side-foot">
@@ -451,11 +451,11 @@ footer{color:var(--sub);font-size:12.5px;text-align:center;margin-top:10px}
     </div>
   </div>
 
-  <!-- 私聊试用 -->
+  <!-- 网页私聊 -->
   <div class="panel" data-panel="trial">
     <div class="card span2">
-      <h2>🧪 小钠 · 私聊试用 <span class="hint" style="margin:0;font-weight:400">以所有者身份私聊（套用 BOT_OWNER 信息），不经过 QQ · 支持 #命令与语音</span></h2>
-      <div class="chat" id="trMsgs"><div class="tip">这里以所有者身份跟小钠私聊，不经过 QQ。可直接发 #命令（按所有者权限执行），也可以点 🎤 发语音。想用 QQ 风格界面聊天或查看机器人收到的群消息，打开「网页 QQ」。</div></div>
+      <h2>🧪 小钠 · 网页私聊 <span class="hint" style="margin:0;font-weight:400">以所有者身份私聊（套用 BOT_OWNER 信息），不经过 QQ · 支持 #命令、语音与流式输出</span></h2>
+      <div class="chat" id="trMsgs"><div class="tip">这里以所有者身份跟小钠私聊，不经过 QQ。可直接发 #命令（按所有者权限执行），也可以点 🎤 发语音；回复会边生成边显示。想用 QQ 风格界面聊天或查看机器人收到的群消息，打开「网页 QQ」。</div></div>
       <div class="tr-foot">
         <textarea id="trInput" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
         <button class="btn tr-mic" id="trMic" type="button" title="发语音（最长 60 秒）">🎤</button>
@@ -1140,7 +1140,7 @@ $('cvSave').onclick=async()=>{
   }catch(e){ $('cvMsg').textContent='❌ '+e.message; }
 };
 
-// ---------- 私聊试用（以「小锂 · 普通用户」身份本地跑一轮 AI） ----------
+// ---------- 网页私聊（以所有者身份本地跑一轮 AI，服务端逐字流式返回） ----------
 let trBusy=false;
 function trAdd(cls,text,kind){
   const box=$('trMsgs');
@@ -1148,36 +1148,58 @@ function trAdd(cls,text,kind){
   const b=document.createElement('div');b.className='tr-bub'+(kind?' '+kind:'');b.textContent=text;
   r.appendChild(b);box.appendChild(r);box.scrollTop=box.scrollHeight;return b;
 }
-// 逐字显示：把整段回复按「约 60 帧吐完」的节奏打进气泡，末尾跟一个跳动的光标
-function trType(b,text){
-  const reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)').matches;
-  if(reduce){b.className='tr-bub';b.textContent=text;return Promise.resolve();}
-  const n=text.length,step=Math.max(1,Math.round(n/60));let i=0;
-  return new Promise((res)=>{
-    (function tick(){
-      i=Math.min(n,i+step);
-      b.textContent=text.slice(0,i);
-      $('trMsgs').scrollTop=$('trMsgs').scrollHeight;
-      if(i<n) setTimeout(tick,26);
-      else {b.className='tr-bub';res();}
-    })();
-  });
-}
-// 统一渲染试用回复：文字逐字显示；带语音时在气泡下面挂「播放语音」按钮
-async function trShowReply(b,j){
-  const reply=String(j.reply||'');
-  if(!reply){b.className='tr-bub err';b.textContent='⚠️ 小钠这次没回成：返回内容为空';}
-  else{b.className='tr-bub caret';b.textContent='';await trType(b,reply);}
-  const vs=Array.isArray(j.voices)?j.voices:[];
-  if(vs.length){
+// 流里可能夹着 【REPLY:是】【VOICE:是】 这类标记，显示前先摘掉
+function trClean(s){return String(s||'').replace(/[【\[]\s*(REPLY|VOICE)\s*[:：][^】\]]*[】\]]/gi,'');}
+// 服务端逐字推送（SSE），边收边往气泡里追加；结束再用最终文本覆盖
+async function trStream(body,waitText){
+  const b=trAdd('na',waitText||'小钠正在输入…','wait');
+  const box=$('trMsgs');
+  let buf='',started=false,heard='',reply='',voices=[],err='';
+  const paint=(t)=>{b.textContent=t;box.scrollTop=box.scrollHeight;};
+  try{
+    const r=await fetch('/api/trial/chat/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(r.status===401){location.href='/login';return;}
+    if((r.headers.get('Content-Type')||'').indexOf('text/event-stream')<0){
+      const j=await r.json().catch(()=>({}));
+      throw new Error(j.error||('HTTP '+r.status));
+    }
+    const rd=r.body.getReader(),dec=new TextDecoder();let rest='';
+    for(;;){
+      const {value,done}=await rd.read();
+      if(done)break;
+      rest+=dec.decode(value,{stream:true});
+      let i;
+      while((i=rest.indexOf('\n\n'))>=0){
+        const chunk=rest.slice(0,i);rest=rest.slice(i+2);
+        for(const line of chunk.split('\n')){
+          if(line.indexOf('data:')!==0)continue;
+          let ev;try{ev=JSON.parse(line.slice(5).trim());}catch(e){continue;}
+          if(ev.t==='heard')heard=String(ev.text||'');
+          else if(ev.t==='delta'){
+            if(!started){started=true;b.className='tr-bub caret';}
+            buf+=String(ev.text||'');paint(trClean(buf));
+          }else if(ev.t==='reset'){buf='';paint('');}
+          else if(ev.t==='done'){reply=String(ev.reply||'');voices=Array.isArray(ev.voices)?ev.voices:[];}
+          else if(ev.t==='error')throw new Error(ev.error||'未知错误');
+        }
+      }
+    }
+  }catch(e){err=(e&&e.message)||'网络错误';}
+  if(heard)trAdd('me','🎤 '+heard);
+  b.className='tr-bub';
+  if(err){b.className='tr-bub err';paint('⚠️ 小钠这次没回成：'+err);return;}
+  if(reply)paint(reply);
+  else if(!started){b.className='tr-bub err';paint('⚠️ 小钠这次没回成：返回内容为空');}
+  // 带语音时在气泡下面挂「播放语音」按钮
+  if(voices.length){
     const row=b.parentElement;
-    vs.forEach((src,i)=>{
+    voices.forEach((src,i)=>{
       const btn=document.createElement('button');btn.type='button';btn.className='tr-voice';
-      btn.textContent='🔊 播放语音'+(vs.length>1?' '+(i+1):'');
+      btn.textContent='🔊 播放语音'+(voices.length>1?' '+(i+1):'');
       btn.onclick=()=>{try{(new Audio(src)).play().catch(()=>{});}catch(e){}};
       row.appendChild(btn);
     });
-    $('trMsgs').scrollTop=$('trMsgs').scrollHeight;
+    box.scrollTop=box.scrollHeight;
   }
 }
 function trLock(on){$('trSend').disabled=on;$('trMic').disabled=on;}
@@ -1186,19 +1208,7 @@ async function trSend(){
   const t=$('trInput').value.trim(); if(!t)return;
   trBusy=true;trLock(true);$('trInput').value='';
   trAdd('me',t);
-  const b=trAdd('na','小钠正在输入…','wait');
-  try{
-    const r=await fetch('/api/trial/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
-    const j=await r.json().catch(()=>({}));
-    if(r.ok&&j.ok) await trShowReply(b,j);
-    else{
-      b.className='tr-bub err';
-      b.textContent='⚠️ 小钠这次没回成：'+(j.error||('HTTP '+r.status));
-    }
-  }catch(e){
-    b.className='tr-bub err';
-    b.textContent='⚠️ 小钠这次没回成：'+(e&&e.message?e.message:'网络错误');
-  }
+  await trStream({text:t});
   trBusy=false;trLock(false);$('trInput').focus();
 }
 $('trSend').onclick=trSend;
@@ -1267,26 +1277,11 @@ async function trStopRec(){
   const wav=trWav(r.chunks,r.rate,16000);
   if(wav.byteLength<3200){trAdd('na','⚠️ 没录到声音，再试一次？','err');return;}
   trBusy=true;trLock(true);
-  const b=trAdd('na','小钠正在听…','wait');
-  try{
-    const resp=await fetch('/api/trial/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:trB64(wav),format:'wav'})});
-    const j=await resp.json().catch(()=>({}));
-    if(resp.ok&&j.ok){
-      if(j.heard)trAdd('me','🎤 '+j.heard);
-      b.remove();
-      const nb=trAdd('na','');
-      await trShowReply(nb,j);
-    }else{
-      b.className='tr-bub err';b.textContent='⚠️ '+(j.error||('HTTP '+resp.status));
-    }
-  }catch(e){
-    b.className='tr-bub err';
-    b.textContent='⚠️ 语音没发出去：'+(e&&e.message?e.message:'网络错误');
-  }
+  await trStream({audio:trB64(wav),format:'wav'},'小钠正在听…');
   trBusy=false;trLock(false);
 }
 $('trMic').onclick=()=>{trRec?trStopRec():trStartRec();};
-// 试用会话不落盘：浏览器关闭/离开时通知服务端丢弃内存历史
+// 网页私聊会话不落盘：浏览器关闭/离开时通知服务端丢弃内存历史
 window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/trial/reset');}catch(e){}});
 
 // ---------- 绑定管理（已绑定用户 + 解绑记录） ----------

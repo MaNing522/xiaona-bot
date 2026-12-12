@@ -803,7 +803,7 @@ function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
  * @param {Array}  [o.extraUserMessages] 本轮已合并的其他用户消息（同一个人连发的几条）
  * @returns {Promise<{reply:string, wantVoice:boolean, skip:boolean}>}
  */
-async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [] }) {
+async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [], onDelta = null }) {
     const caps = { plan: isPlanAvailable() };
     let tools = toolsForRole(role, caps);
     if (!allowSearch) tools = tools.filter((t) => t.function.name !== 'web_search');
@@ -824,15 +824,24 @@ async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = fals
         ...(Array.isArray(extraUserMessages) ? extraUserMessages : []),
     ];
 
-    const chat = (body) => chatCompletionRaw({
-        messages: body.messages,
-        temperature: 0.7,
-        maxTokens: pickMaxTokens(metaLine),
-        userId,
-        tools: body.tools,
-        toolChoice: 'auto',
-        signal,
-    });
+    const chat = (body) => {
+        let streamed = 0;
+        return chatCompletionRaw({
+            messages: body.messages,
+            temperature: 0.7,
+            maxTokens: pickMaxTokens(metaLine),
+            userId,
+            tools: body.tools,
+            toolChoice: 'auto',
+            signal,
+            // 只有网页私聊这类需要"边生成边看"的场景才传 onDelta，其它调用保持非流式
+            onDelta: onDelta ? (d) => { streamed += d.length; onDelta(d); } : undefined,
+        }).then((r) => {
+            // 这一步其实只是在调工具：刚才流出去的只是中途旁白，不算回复，让前端清掉
+            if (onDelta && streamed && r.tool_calls && typeof onDelta.reset === 'function') onDelta.reset();
+            return r;
+        });
+    };
 
     // 工具调用循环、【REPLY】/【VOICE】标记解析、是否跳过，统一由 agent 内核处理
     const result = await runAgentReply({
@@ -4198,14 +4207,15 @@ async function askAiFromMcInner(key, player, text, isPrivate) {
     return reply;
 }
 
-// ---------- 网页试用：以「小锂 · 普通用户」身份跑一轮私聊 AI ----------
+// ---------- 网页私聊：以所有者身份跑一轮私聊 AI（可流式逐字返回） ----------
 /**
- * 供网页试用页调用：把小锂的话喂给和小钠同一套 AI 流程，返回小钠的回复。
+ * 供网页私聊调用：把用户的话喂给和小钠同一套 AI 流程，返回小钠的回复。
  * 不走 QQ、不真发消息；**不落盘**——历史只留在内存里，
  * 浏览器关闭（前端用 beacon 通知）即丢弃；上限 50 条，超出丢最老的。
  *
  * 历史**按客户端隔离**（WebUI 传进来的 clientId）：不同浏览器 / 不同 IP 各一份，
  * 互不串记忆。长期不活跃的会话由定时器回收，避免内存无限涨。
+ * opts.onDelta 传入时，正文增量会边生成边回调（流式），本轮结束仍返回完整结果。
  */
 const TRIAL_MAX = 50;                          // 对话历史上限（同时也是上下文注入上限）
 const TRIAL_TTL = 2 * 60 * 60 * 1000;          // 2 小时无活动即回收
@@ -4312,6 +4322,8 @@ async function runTrialChat(clientId, text, opts) {
         allowSearch: searchEnabled(),
         allowVoice: true,
         userId: who.key + ':' + String(clientId || 'default'),   // KV 缓存按客户端隔离
+        // 网页私聊的流式版本会传 onDelta：正文边生成边推给前端
+        onDelta: (opts && opts.onDelta) || null,
         ctx: buildAgentCtx(who.key, who.qq || '', {
             sendVoice: async (line) => {
                 const t = String(line || '').trim();
