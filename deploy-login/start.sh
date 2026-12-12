@@ -54,18 +54,19 @@ trap cleanup EXIT INT TERM
 
 echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
 
-# 等某个端口能连上（后端真正在监听）再继续
-wait_port() {
-    local port="$1" label="$2" i
-    for i in $(seq 1 420); do
-        if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
-            exec 3>&- 3<&- 2>/dev/null
-            echo "[$(date '+%F %T')] ${label} ${port} 已就绪"
+# 等后端真正启动完（日志里出现 Done）再继续。
+# 不用 /dev/tcp：简幻欢可能用 sh 而不是 bash 跑启动脚本，/dev/tcp 在那里面不存在，
+# 会让脚本空等 7 分钟，玩家一直“连接超时”。
+wait_done() {
+    local file="$1" label="$2" i
+    for i in $(seq 1 300); do
+        if [ -f "$file" ] && grep -q "Done (" "$file" 2>/dev/null; then
+            echo "[$(date '+%F %T')] ${label} 已就绪"
             return 0
         fi
         sleep 1
     done
-    echo "[$(date '+%F %T')] 等待 ${label}（${port}）超时，仍继续启动代理"
+    echo "[$(date '+%F %T')] 等待 ${label} 超时，仍继续"
     return 1
 }
 
@@ -110,11 +111,9 @@ run_main &
 MAIN_PID=$!
 echo "${MAIN_PID}" > main.pid
 
-# 后端先起来、再启动代理：Velocity 会在启动时 ping 后端版本，
-# 后端还端口都没开就起代理，ViaVersion 会把目标版本误判成最低版（1.13），
-# 玩家从登录服进主服时会被后端当成错误包踢掉。
-wait_port "${LOGIN_PORT}" "登录服"
-wait_port "${MAIN_PORT}" "主服"
+# 登录服一就绪就拉代理：主服还在加载时登录服会按“服务器已关闭”提示，
+# 总比玩家在启动窗口期一直被“连接超时”好。
+wait_done logs/login.log "登录服"
 
 echo "[$(date '+%F %T')] 启动 Velocity..."
 (cd velocity && exec ${JAVA} -Xms256M -Xmx${VELOCITY_MEM}M -XX:+UseG1GC -jar velocity.jar) > logs/velocity.log 2>&1 &
