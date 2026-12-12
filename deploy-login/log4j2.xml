@@ -39,6 +39,8 @@
         <Root level="info">
             <filters>
                 <MarkerFilter marker="NETWORK_PACKETS" onMatch="DENY" onMismatch="NEUTRAL" />
+                <!-- SkinsRestorer 每小时探测一次 api.github.com，国内必然失败并刷两行 WARN，直接丢弃 -->
+                <RegexFilter regex="(?s).*Failed to get release info from api\.github\.com.*" onMatch="DENY" onMismatch="NEUTRAL" />
             </filters>
             <AppenderRef ref="Async"/>
         </Root>
