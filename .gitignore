@@ -60,3 +60,8 @@ deploy-login/velocity/plugins/*.jar
 .deploy/
 # Velocity 转发密钥绝不入库
 deploy-login/velocity/forwarding.secret
+
+# ---------- 重启助手插件（依赖 jar 用 curl 预下）----------
+xiaona-restart-plugin/build/
+xiaona-restart-plugin/.gradle/
+xiaona-restart-plugin/libs/

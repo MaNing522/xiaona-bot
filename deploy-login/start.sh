@@ -43,10 +43,10 @@ if ! kill -0 "${MUX_PID}" 2>/dev/null; then echo "PortMux 启动失败"; cat log
 cleanup() {
     kill "${MUX_PID}" 2>/dev/null
     [ -n "${MUX2_PID}" ] && kill "${MUX2_PID}" 2>/dev/null
-    rm -f portmux-25565.pid
-    [ -n "${VEL_PID}" ] && kill "${VEL_PID}" 2>/dev/null
-    [ -n "${LOGIN_PID}" ] && kill "${LOGIN_PID}" 2>/dev/null
-    rm -f portmux.pid
+    for f in portmux.pid portmux-25565.pid velocity.pid login.pid; do
+        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    done
+    rm -f portmux.pid portmux-25565.pid velocity.pid login.pid
 }
 trap cleanup EXIT INT TERM
 
@@ -54,23 +54,36 @@ echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HT
 echo "[$(date '+%F %T')] 启动 Velocity..."
 (cd velocity && exec ${JAVA} -Xms256M -Xmx${VELOCITY_MEM}M -XX:+UseG1GC -jar velocity.jar) > logs/velocity.log 2>&1 &
 VEL_PID=$!
+echo "${VEL_PID}" > velocity.pid
 sleep 2
 
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
 (cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar paper-1.21.11-132.jar nogui) > logs/login.log 2>&1 &
 LOGIN_PID=$!
+echo "${LOGIN_PID}" > login.pid
 sleep 2
 
-echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
-${JAVA} \
-    -Xms${MAIN_MEM}M -Xmx${MAIN_MEM}M \
-    -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
-    -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
-    -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=16M \
-    -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
-    -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
-    -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
-    -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
-    -jar leaves-1.21.11-160.jar nogui
+rm -f restart-main.flag
+while :; do
+    echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
+    ${JAVA} \
+        -Xms${MAIN_MEM}M -Xmx${MAIN_MEM}M \
+        -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+        -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+        -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=16M \
+        -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+        -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
+        -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
+        -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
+        -jar leaves-1.21.11-160.jar nogui
+
+    if [ -f restart-main.flag ]; then
+        rm -f restart-main.flag
+        echo "[$(date '+%F %T')] 收到 /xnrestart main，2 秒后只重启主服（登录服/代理保持运行）..."
+        sleep 2
+        continue
+    fi
+    break
+done
 
 echo "[$(date '+%F %T')] 主服已停止"
