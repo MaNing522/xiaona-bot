@@ -14,7 +14,7 @@ mkdir -p logs login/logs velocity
 
 pkill -f 'PortMux' 2>/dev/null || true
 pkill -f 'portmux.jar' 2>/dev/null || true
-pkill -f 'leaves-1.21.11-159.jar' 2>/dev/null || true
+pkill -f 'leaves-1.21.11-160.jar' 2>/dev/null || true
 pkill -f 'velocity.jar' 2>/dev/null || true
 kill_port() {
     local port="$1"
@@ -50,7 +50,7 @@ VEL_PID=$!
 sleep 2
 
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
-(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar leaves-1.21.11-159.jar nogui) > logs/login.log 2>&1 &
+(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar leaves-1.21.11-160.jar nogui) > logs/login.log 2>&1 &
 LOGIN_PID=$!
 sleep 2
 
@@ -64,6 +64,6 @@ ${JAVA} \
     -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
     -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
     -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
-    -jar leaves-1.21.11-159.jar nogui
+    -jar leaves-1.21.11-160.jar nogui
 
 echo "[$(date '+%F %T')] 主服已停止"
