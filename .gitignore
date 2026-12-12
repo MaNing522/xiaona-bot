@@ -55,3 +55,6 @@ xiaona-folia-plugin/.gradle/
 # ---------- 部署用二进制（各机器自己下载，不入库）----------
 deploy-login/artifacts/
 deploy-login/velocity/plugins/*.jar
+
+# 服务器 SFTP 凭据与部署工具（机密，绝不入库）
+.deploy/

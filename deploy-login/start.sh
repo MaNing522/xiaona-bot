@@ -14,7 +14,8 @@ mkdir -p logs login/logs velocity
 
 pkill -f 'PortMux' 2>/dev/null || true
 pkill -f 'portmux.jar' 2>/dev/null || true
-pkill -f 'leaves-1.21.11-160.jar' 2>/dev/null || true
+pkill -f 'leaves-1.21.11-' 2>/dev/null || true
+pkill -f 'paper-1.21.11-132.jar' 2>/dev/null || true
 pkill -f 'velocity.jar' 2>/dev/null || true
 kill_port() {
     local port="$1"
@@ -29,14 +30,20 @@ sed -i "s/^query.port=.*/query.port=${MAIN_PORT}/" server.properties
 sed -i "s/^server-port=.*/server-port=${LOGIN_PORT}/" login/server.properties
 
 if [ -f portmux.pid ]; then kill "$(cat portmux.pid)" 2>/dev/null; rm -f portmux.pid; fi
-${JAVA} -cp portmux.jar PortMux "${PUBLIC_PORT}" 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux.log 2>&1 &
+${JAVA} -cp portmux.jar com.xiaona.PortMux "${PUBLIC_PORT}" 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux.log 2>&1 &
 MUX_PID=$!
 echo "${MUX_PID}" > portmux.pid
+# 同时监听 25565，兼容服务商只映射默认 MC 端口的情况
+${JAVA} -cp portmux.jar com.xiaona.PortMux 25565 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux-25565.log 2>&1 &
+MUX2_PID=$!
+echo "${MUX2_PID}" > portmux-25565.pid
 sleep 1
 if ! kill -0 "${MUX_PID}" 2>/dev/null; then echo "PortMux 启动失败"; cat logs/portmux.log; exit 1; fi
 
 cleanup() {
     kill "${MUX_PID}" 2>/dev/null
+    [ -n "${MUX2_PID}" ] && kill "${MUX2_PID}" 2>/dev/null
+    rm -f portmux-25565.pid
     [ -n "${VEL_PID}" ] && kill "${VEL_PID}" 2>/dev/null
     [ -n "${LOGIN_PID}" ] && kill "${LOGIN_PID}" 2>/dev/null
     rm -f portmux.pid
@@ -50,7 +57,7 @@ VEL_PID=$!
 sleep 2
 
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
-(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar leaves-1.21.11-160.jar nogui) > logs/login.log 2>&1 &
+(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar paper-1.21.11-132.jar nogui) > logs/login.log 2>&1 &
 LOGIN_PID=$!
 sleep 2
 
