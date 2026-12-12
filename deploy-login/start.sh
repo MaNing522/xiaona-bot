@@ -43,20 +43,16 @@ if ! kill -0 "${MUX_PID}" 2>/dev/null; then echo "PortMux 启动失败"; cat log
 cleanup() {
     kill "${MUX_PID}" 2>/dev/null
     [ -n "${MUX2_PID}" ] && kill "${MUX2_PID}" 2>/dev/null
-    [ -n "${MAIN_PID}" ] && kill "${MAIN_PID}" 2>/dev/null
+    [ -n "${VEL_PID}" ] && kill "${VEL_PID}" 2>/dev/null
+    [ -n "${LOGIN_PID}" ] && kill "${LOGIN_PID}" 2>/dev/null
     pkill -f 'leaves-1.21.11-' 2>/dev/null
-    for f in portmux.pid portmux-25565.pid velocity.pid login.pid main.pid; do
-        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
-    done
-    rm -f portmux.pid portmux-25565.pid velocity.pid login.pid main.pid
+    rm -f portmux.pid portmux-25565.pid velocity.pid login.pid
 }
 trap cleanup EXIT INT TERM
 
-echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
-
 # 等后端真正启动完（日志里出现 Done）再继续。
 # 不用 /dev/tcp：简幻欢可能用 sh 而不是 bash 跑启动脚本，/dev/tcp 在那里面不存在，
-# 会让脚本空等 7 分钟，玩家一直“连接超时”。
+# 会让脚本空等十几分钟，玩家一直“连接超时”。
 wait_done() {
     local file="$1" label="$2" i
     for i in $(seq 1 300); do
@@ -70,48 +66,14 @@ wait_done() {
     return 1
 }
 
+echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
+
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
 (cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar paper-1.21.11-132.jar nogui) > logs/login.log 2>&1 &
 LOGIN_PID=$!
 echo "${LOGIN_PID}" > login.pid
 
-rm -f restart-main.flag
-# 主服启动/运行期间登录服先显示“已关闭”，主服完全开启后由 xiaona-restart 插件删除
-echo "[$(date '+%F %T')] 主服启动中" > main-restarting.flag
-
-run_main() {
-    while :; do
-        echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
-        ${JAVA} \
-            -Xms${MAIN_MEM}M -Xmx${MAIN_MEM}M \
-            -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
-            -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
-            -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=16M \
-            -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
-            -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
-            -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
-            -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
-            -jar leaves-1.21.11-160.jar nogui
-
-        # 主服退出（正常关闭 / 崩溃）后立刻恢复“维护中”标记，等下一次完全开启再清除
-        echo "[$(date '+%F %T')] 主服已退出" > main-restarting.flag
-
-        if [ -f restart-main.flag ]; then
-            rm -f restart-main.flag
-            echo "[$(date '+%F %T')] 收到 /xnrestart main，2 秒后只重启主服（登录服/代理保持运行）..."
-            sleep 2
-            continue
-        fi
-        break
-    done
-    echo "[$(date '+%F %T')] 主服已停止"
-}
-
-run_main &
-MAIN_PID=$!
-echo "${MAIN_PID}" > main.pid
-
-# 登录服一就绪就拉代理：主服还在加载时登录服会按“服务器已关闭”提示，
+# 登录服就绪再拉代理：主服还在加载时登录服会按“服务器已关闭”提示，
 # 总比玩家在启动窗口期一直被“连接超时”好。
 wait_done logs/login.log "登录服"
 
@@ -120,4 +82,35 @@ echo "[$(date '+%F %T')] 启动 Velocity..."
 VEL_PID=$!
 echo "${VEL_PID}" > velocity.pid
 
-wait "${MAIN_PID}"
+rm -f restart-main.flag
+# 主服启动/运行期间登录服先显示“已关闭”，主服完全开启后由 xiaona-restart 插件删除
+echo "[$(date '+%F %T')] 主服启动中" > main-restarting.flag
+
+# 主服必须在前台跑：简幻欢面板的“停止”是往控制台发 stop 命令，
+# 只有前台进程能收到 stdin；放后台会收不到，面板就一直卡在“停止中”。
+while :; do
+    echo "[$(date '+%F %T')] 启动主服 ${MAIN_PORT}..."
+    ${JAVA} \
+        -Xms${MAIN_MEM}M -Xmx${MAIN_MEM}M \
+        -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+        -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+        -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=16M \
+        -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 \
+        -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
+        -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
+        -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
+        -jar leaves-1.21.11-160.jar nogui
+
+    # 主服退出（正常关闭 / 崩溃）后立刻恢复“维护中”标记，等下一次完全开启再清除
+    echo "[$(date '+%F %T')] 主服已退出" > main-restarting.flag
+
+    if [ -f restart-main.flag ]; then
+        rm -f restart-main.flag
+        echo "[$(date '+%F %T')] 收到 /xnrestart main，2 秒后只重启主服（登录服/代理保持运行）..."
+        sleep 2
+        continue
+    fi
+    break
+done
+
+echo "[$(date '+%F %T')] 主服已停止，正在关闭登录服与代理"
