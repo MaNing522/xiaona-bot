@@ -129,11 +129,11 @@ export function setLimit(qq, n) {
   if (!Number.isFinite(v) || v <= 0) {
     delete data.limits[key];
     save();
-    return { ok: true, msg: `✅ 已清除 QQ ${key} 的单独上限，回退全局默认 ${maxPerQq} 个。`, max: maxPerQq };
+    return { ok: true, msg: `已清除 QQ ${key} 的单独上限，回退全局默认 ${maxPerQq} 个。`, max: maxPerQq };
   }
   data.limits[key] = v;
   save();
-  return { ok: true, msg: `✅ QQ ${key} 的绑定上限已设为 ${v} 个（全局默认 ${maxPerQq} 个）。`, max: v };
+  return { ok: true, msg: `QQ ${key} 的绑定上限已设为 ${v} 个（全局默认 ${maxPerQq} 个）。`, max: v };
 }
 
 /** 某个 QQ 绑定的游戏ID */
@@ -322,7 +322,7 @@ export function answerCaptcha(qq, text) {
   const ban = isBanned(key);
   if (ban) {
     pending.delete(key);
-    return { handled: true, ok: false, msg: `⛔ ${bannedMsg(ban)}` };
+    return { handled: true, ok: false, msg: `${bannedMsg(ban)}` };
   }
   if (Date.now() > p.expires) {
     pending.delete(key);
@@ -337,9 +337,9 @@ export function answerCaptcha(qq, text) {
     p.tries += 1;
     if (p.tries >= MAX_TRIES) {
       pending.delete(key);
-      return { handled: true, ok: false, msg: `❌ 验证码连错 ${MAX_TRIES} 次，已取消。请重新发送 #绑定 ${p.gameId}` };
+      return { handled: true, ok: false, msg: `验证码连错 ${MAX_TRIES} 次，已取消。请重新发送 #绑定 ${p.gameId}` };
     }
-    return { handled: true, ok: false, msg: `❌ 验证码不对，还能再试 ${MAX_TRIES - p.tries} 次` };
+    return { handled: true, ok: false, msg: `验证码不对，还能再试 ${MAX_TRIES - p.tries} 次` };
   }
 
   pending.delete(key);
@@ -349,7 +349,7 @@ export function answerCaptcha(qq, text) {
     return {
       handled: true,
       ok: false,
-      msg: `❌ 游戏ID ${p.gameId} 已经被其他 QQ 绑定了，本次绑定取消。`,
+      msg: `游戏ID ${p.gameId} 已经被其他 QQ 绑定了，本次绑定取消。`,
     };
   }
   const entry = data.qq[key] || (data.qq[key] = { ids: [], at: 0 });
@@ -362,7 +362,7 @@ export function answerCaptcha(qq, text) {
   return {
     handled: true,
     ok: true,
-    msg: `✅ 绑定成功：${p.gameId}（${entry.ids.length}/${limitOf(key)}）\n`
+    msg: `绑定成功：${p.gameId}（${entry.ids.length}/${limitOf(key)}）\n`
       + `游戏ID 支持中文；这个ID 现在可以直接进服，群里消息也会转发给你这个游戏账号。`,
   };
 }
@@ -415,7 +415,7 @@ export function unbind(qq, arg) {
     for (const id of ids) recordUnbind(key, id, 'self');
     save();
     notifyChange(ids);
-    return { ok: true, msg: `🗑️ 已解绑全部：${ids.join('、')}` };
+    return { ok: true, msg: `已解绑全部：${ids.join('、')}` };
   }
   const i = ids.findIndex((x) => x.toLowerCase() === a.toLowerCase());
   if (i < 0) return { ok: false, error: `没找到绑定 ${a}。当前：${ids.join('、')}` };
@@ -425,7 +425,7 @@ export function unbind(qq, arg) {
   recordUnbind(key, removed, 'self');
   save();
   notifyChange([removed]);
-  return { ok: true, msg: `🗑️ 已解绑 ${removed}${ids.length ? `，剩余：${ids.join('、')}` : '，你已没有绑定'}` };
+  return { ok: true, msg: `已解绑 ${removed}${ids.length ? `，剩余：${ids.join('、')}` : '，你已没有绑定'}` };
 }
 
 /** 强制解绑（主人/管理员用）：清掉某个 QQ 的全部绑定，或只清掉其中一个游戏ID */
@@ -444,7 +444,7 @@ export function forceUnbind(qq, gameId) {
     for (const id of all) recordUnbind(key, id, 'admin');
     save();
     notifyChange(all);
-    return { ok: true, msg: `🗑️ 已强制解绑 QQ ${key} 的全部绑定：${all.join('、')}`, ids: all };
+    return { ok: true, msg: `已强制解绑 QQ ${key} 的全部绑定：${all.join('、')}`, ids: all };
   }
   const i = ids.findIndex((x) => x.toLowerCase() === a.toLowerCase());
   if (i < 0) return { ok: false, error: `QQ ${key} 没有绑定 ${a}（其绑定：${ids.join('、')}）` };
@@ -454,7 +454,7 @@ export function forceUnbind(qq, gameId) {
   recordUnbind(key, removed, 'admin');
   save();
   notifyChange([removed]);
-  return { ok: true, msg: `🗑️ 已强制解绑 QQ ${key} 的 ${removed}`, ids: [removed] };
+  return { ok: true, msg: `已强制解绑 QQ ${key} 的 ${removed}`, ids: [removed] };
 }
 
 /* ============================================================
@@ -578,8 +578,8 @@ export function bindingOverview() {
 export function listOf(qq) {
   const ids = getGameIdsOf(qq);
   if (!ids.length) {
-    return `📭 你还没有绑定游戏ID。\n发送 #绑定 <游戏ID> 开始绑定（需输入图形验证码）。\n`
+    return `你还没有绑定游戏ID。\n发送 #绑定 <游戏ID> 开始绑定（需输入图形验证码）。\n`
       + `绑定后，你就可以进服玩耍了；游戏ID 支持中文，每个QQ最多 ${maxPerQq} 个。`;
   }
-  return `📋 你的绑定（${ids.length}/${maxPerQq}）：${ids.join('、')}\n#解绑 <游戏ID> 可解除（支持中文名），或 #解绑 all 全部清空。`;
+  return `你的绑定（${ids.length}/${maxPerQq}）：${ids.join('、')}\n#解绑 <游戏ID> 可解除（支持中文名），或 #解绑 all 全部清空。`;
 }

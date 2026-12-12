@@ -108,8 +108,8 @@ export const DEFAULTS = {
     // 文案里可用占位符：{name} 昵称、{kind} 进/退群描述、{note} 附加说明（如自动解绑）
     notice: {
         enabled: true,
-        joinText: '欢迎加入群聊！🎉',
-        leaveText: '👋 {name} {kind}{note}',
+        joinText: '欢迎加入群聊！',
+        leaveText: '{name} {kind}{note}',
     },
     // 游戏ID 绑定的全局默认「每人上限」（网页「全局设置」可改）。
     // 单个 QQ 的覆盖值由管理员及以上用 #绑定上限 命令设置（见 binding.js）。

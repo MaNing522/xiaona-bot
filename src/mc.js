@@ -28,10 +28,10 @@ export async function queryServer(address) {
 }
 
 export function formatServer(r) {
-  if (r.error) return '❌ ' + r.error;
-  if (!r.online) return `🔴 ${r.host} 当前离线，或地址/端口不正确。`;
+  if (r.error) return '' + r.error;
+  if (!r.online) return `${r.host} 当前离线，或地址/端口不正确。`;
   const lines = [
-    `🟢 ${r.host} 在线`,
+    `${r.host} 在线`,
     `版本: ${r.version}${r.protocol ? `（协议 ${r.protocol}）` : ''}`,
     `玩家: ${r.playersOnline}/${r.playersMax}`,
   ];

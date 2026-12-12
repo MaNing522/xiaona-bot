@@ -1153,7 +1153,7 @@ $('saveGamePwd').onclick=function(){
   $('saveGamePwd').disabled=true;msg.textContent='';
   post('/api/me/game-password',{gameId:id,oldPassword:op,newPassword:np},function(st,j){
     $('saveGamePwd').disabled=false;
-    msg.textContent=(j&&j.ok)?'✅ 游戏密码已更新':((j&&j.error)||'修改失败');
+    msg.textContent=(j&&j.ok)?'游戏密码已更新':((j&&j.error)||'修改失败');
     if(j&&j.ok){$('gameOld').value='';$('gameNew').value='';$('gameNew2').value='';}
   });
 };
@@ -3144,7 +3144,7 @@ async function route(req, res, url) {
     if (!/^\d{5,14}$/.test(String(qq))) return sendJSON(res, 400, { error: 'QQ 号格式错误' });
     const r = perm.requestAuth(String(qq));
     if (r.ok && notifyOwner) {
-      notifyOwner(`🔔 收到授权申请：QQ ${qq}\n主人请回复：\n#授权 ${qq}   同意\n#拒绝授权 ${qq}   拒绝`).catch(() => {});
+      notifyOwner(`收到授权申请：QQ ${qq}\n主人请回复：\n#授权 ${qq}   同意\n#拒绝授权 ${qq}   拒绝`).catch(() => {});
     }
     return sendJSON(res, 200, { ok: r.ok, msg: r.msg, pending: perm.listPending() });
   }

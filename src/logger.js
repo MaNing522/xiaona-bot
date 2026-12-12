@@ -99,8 +99,8 @@ function writeAll(levelName, msg) {
   }
   // 2) WebUI（原始文本；error/warn 加前缀，与改造前的观感一致）
   try {
-    if (levelName === 'error' || levelName === 'fatal') pushLog('❌ ' + msg);
-    else if (levelName === 'warn') pushLog('⚠️ ' + msg);
+    if (levelName === 'error' || levelName === 'fatal') pushLog('' + msg);
+    else if (levelName === 'warn') pushLog('' + msg);
     else pushLog(msg);
   } catch {
     /* pushLog 失败绝不能抛 */

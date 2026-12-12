@@ -215,18 +215,18 @@ export function isBlacklisted(userId) {
 export function setLevel(userId, level, byRole = 'owner') {
   const id = String(userId);
   const lv = Number(level);
-  if (!Number.isInteger(lv) || lv < 0 || lv > 4) return { ok: false, msg: '❌ 等级需为 0-4' };
+  if (!Number.isInteger(lv) || lv < 0 || lv > 4) return { ok: false, msg: '等级需为 0-4' };
   const lock = envLocked(id);
   if (lock === '所有者') {
-    return { ok: false, msg: `❌ QQ ${id} 是 .env 里写死的所有者（最高权限），只能改 .env 的 BOT_OWNER，命令改不了。` };
+    return { ok: false, msg: `QQ ${id} 是 .env 里写死的所有者（最高权限），只能改 .env 的 BOT_OWNER，命令改不了。` };
   }
   if (lock === '主人2') {
     if (lv === 0) return { ok: true, msg: `ℹ️ QQ ${id} 本就是 .env 里写死的主人2（主人档）。`, level: 0 };
-    return { ok: false, msg: `❌ QQ ${id} 是 .env 里写死的主人2，不能通过命令降级（请改 BOT_OWNER_BACKUP）` };
+    return { ok: false, msg: `QQ ${id} 是 .env 里写死的主人2，不能通过命令降级（请改 BOT_OWNER_BACKUP）` };
   }
   if (lock === '管理员') {
     if (lv === 1) return { ok: true, msg: `ℹ️ QQ ${id} 本就是 .env 里写死的管理员。`, level: 1 };
-    return { ok: false, msg: `❌ QQ ${id} 是 .env 里写死的管理员，不能通过命令降级（请改 BOT_ADMINS）` };
+    return { ok: false, msg: `QQ ${id} 是 .env 里写死的管理员，不能通过命令降级（请改 BOT_ADMINS）` };
   }
   // 先从所有「命令可管理」的名单里清掉，再加入目标名单
   extraOwners = extraOwners.filter((q) => q !== id);
@@ -257,7 +257,7 @@ export function setLevel(userId, level, byRole = 'owner') {
   savePending();
   save();
   emitLevel(id, lv);
-  return { ok: true, msg: `✅ 已设置 QQ ${id} 为「${LEVEL_NAMES[lv]}」`, level: lv };
+  return { ok: true, msg: `已设置 QQ ${id} 为「${LEVEL_NAMES[lv]}」`, level: lv };
 }
 
 /**
@@ -269,18 +269,18 @@ export function setLevel(userId, level, byRole = 'owner') {
 export function canManage(actorId, targetId) {
   const ar = role(actorId);
   if (ar === 'owner') return { ok: true };
-  if (ar !== 'master' && ar !== 'admin') return { ok: false, msg: '❌ 需管理员及以上权限。' };
+  if (ar !== 'master' && ar !== 'admin') return { ok: false, msg: '需管理员及以上权限。' };
   const t = String(targetId);
-  if (t === String(actorId)) return { ok: false, msg: '❌ 不能对自己操作。' };
+  if (t === String(actorId)) return { ok: false, msg: '不能对自己操作。' };
   const tr = role(t);
   if (ar === 'master') {
     if (isMasterRole(tr)) {
-      return { ok: false, msg: `❌ QQ ${t} 是${TIER_META[tr].name}（同级或更高），无权操作。` };
+      return { ok: false, msg: `QQ ${t} 是${TIER_META[tr].name}（同级或更高），无权操作。` };
     }
     return { ok: true };
   }
   if (isMasterRole(tr) || tr === 'admin') {
-    return { ok: false, msg: `❌ QQ ${t} 是${TIER_META[tr].name}（同级或更高），无权操作。` };
+    return { ok: false, msg: `QQ ${t} 是${TIER_META[tr].name}（同级或更高），无权操作。` };
   }
   return { ok: true };
 }
@@ -294,7 +294,7 @@ export function canManage(actorId, targetId) {
  */
 export function setLevelBy(actorId, targetId, level) {
   const lv = Number(level);
-  if (!Number.isInteger(lv) || lv < 0 || lv > 4) return { ok: false, msg: '❌ 等级需为 0-4' };
+  if (!Number.isInteger(lv) || lv < 0 || lv > 4) return { ok: false, msg: '等级需为 0-4' };
   const ar = role(actorId);
   if (ar === 'owner') return setLevel(targetId, lv, 'owner');
   const gate = canManage(actorId, targetId);
@@ -304,16 +304,16 @@ export function setLevelBy(actorId, targetId, level) {
   if (isBlacklisted(t) && lv !== 4) {
     const by = ROLE_RANK[blacklistBy[t]] ? blacklistBy[t] : 'owner';
     if (ROLE_RANK[ar] < (by === 'admin' ? 2 : 3)) {
-      return { ok: false, msg: `❌ QQ ${t} 是被${TIER_META[by].name}拉黑的，需主人及以上才能恢复。` };
+      return { ok: false, msg: `QQ ${t} 是被${TIER_META[by].name}拉黑的，需主人及以上才能恢复。` };
     }
   }
   if (ar === 'master') {
     // 主人可以授管理员及以下，但增删主人是所有者专属
-    if (lv < 1) return { ok: false, msg: '❌ 只有所有者可以授予/取消主人。' };
+    if (lv < 1) return { ok: false, msg: '只有所有者可以授予/取消主人。' };
     return setLevel(targetId, lv, 'master');
   }
   // 管理员：只能授予「低于自己」的档位（2 授权用户 / 3 普通 / 4 黑名单）
-  if (lv < 2) return { ok: false, msg: '❌ 管理员只能设「授权用户/普通用户/黑名单」，不能授予主人或管理员。' };
+  if (lv < 2) return { ok: false, msg: '管理员只能设「授权用户/普通用户/黑名单」，不能授予主人或管理员。' };
   return setLevel(targetId, lv, 'admin');
 }
 

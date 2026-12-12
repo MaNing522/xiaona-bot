@@ -712,7 +712,7 @@ function dupBlocked(name, text) {
     if (!e.warned) {
         e.warned = true;
         logger.warn(`[MC桥] ${name} 反复刷同一句话（第 ${e.count} 次），已屏蔽重复内容。`);
-        toBridgeGroup(`${cfg.prefixMc} ⚠️ ${name} 重复刷同一句话，已暂时屏蔽`, { system: true }).catch(() => {});
+        toBridgeGroup(`${cfg.prefixMc} ${name} 重复刷同一句话，已暂时屏蔽`, { system: true }).catch(() => {});
     }
     return true;
 }
@@ -739,7 +739,7 @@ function rateBlocked(name) {
         e.warned = true;
         const sec = Math.round(cfg.chatRateWindowMs / 1000);
         logger.warn(`[MC桥] ${name} 公聊触发限速（每 ${sec} 秒最多 ${cfg.chatRateMax} 条），本窗口内不再转发到 QQ。`);
-        toBridgeGroup(`${cfg.prefixMc} ⚠️ ${name} 发言过快，其游戏消息已暂时屏蔽`, { system: true }).catch(() => {});
+        toBridgeGroup(`${cfg.prefixMc} ${name} 发言过快，其游戏消息已暂时屏蔽`, { system: true }).catch(() => {});
     }
     return true;
 }
@@ -792,7 +792,7 @@ async function onEvent(ev) {
 
     // 死亡消息 / 成就播报：文本已是完整句子（含玩家名），直接整条转发
     if (ev.type === 'death' || ev.type === 'advancement') {
-        const tag = ev.type === 'death' ? '💀' : '🏆';
+        const tag = ev.type === 'death' ? '' : '';
         const text = ev.type === 'advancement' ? translateAdvancement(ev.text) : ev.text;
         await toBridgeGroup(`${cfg.prefixMc} ${tag} ${text}`, { system: true });
         return;
