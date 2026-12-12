@@ -155,3 +155,21 @@ cd c:\QQBot; .\restart.bat
 ## 7. 变更前请验证
 
 改完至少跑：`.\gradlew.bat build`（含单测）+ `npm test`。动了 bot 文件再补 `npx eslint <file>`。
+
+## 8. 主服（简幻欢面板）怎么连 —— 凭据别再问用户要
+
+**凭据已存在 `.deploy/sftp.env`（`SFTP_HOST` / `SFTP_PORT` / `SFTP_USER` / `SFTP_PASS`），`.deploy/` 已被 `.gitignore` 忽略，绝不要把它写进任何入库文件、日志或回复里。** 需要连主服时直接读这个文件，不要再让用户重发。
+
+```bash
+# 列目录 / 下载 / 上传 / 删除 / 建目录（在仓库根执行）
+python3 .deploy/sftp.py ls /plugins
+python3 .deploy/sftp.py get /plugins/xxx.jar /tmp/xxx.jar
+python3 .deploy/sftp.py put /tmp/xxx.jar /plugins/xxx.jar
+python3 .deploy/sftp.py rm /plugins/xxx.jar.bak
+python3 .deploy/sftp.py mkdir /plugins/Xiaona
+```
+
+- **这个环境只放行 HTTP 代理（`HTTP_PROXY=http://127.0.0.1:18080`），裸 TCP 出不去**，所以 `sftp.py` 先用 `CONNECT` 打隧道再交给 paramiko；直接 `paramiko.connect()` 会超时。paramiko 用 `pip3 install paramiko` 装（tsinghua 镜像）。
+- 主服根目录就是 **Leaves 主服**（`leaves-1.21.11-*.jar`，`world*`、`server.properties`、`plugins/`）；`/login` 是登录服、`/velocity` 是代理、`portmux.jar` 是端口复用。`plugins-disabled/` 是停用的插件，查“装没装”要连这里一起看。
+- 2026-12-12 实查插件清单：DynamicBotPrefix、GrimAC、HuskHomes、LuckPerms、PearlStasisFix、Plan、SkinsRestorer、spark、ViaVersion/ViaBackwards/ViaRewind、xiaona-folia、xiaona-restart；停用里还有 AuthMe、FakePlayerPlus、foilcarpet、folia-redstone-region、LitematicaFolia。**没有 GlobalReplay。**
+
