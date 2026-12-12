@@ -1,0 +1,8 @@
+{
+  "id": "xiaona-hub",
+  "name": "XiaonaHub",
+  "version": "1.0.0",
+  "description": "掉线/踢出时把玩家送回登录服",
+  "authors": ["xiaona"],
+  "main": "com.xiaona.hub.XiaonaHub"
+}

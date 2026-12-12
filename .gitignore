@@ -70,3 +70,7 @@ xiaona-restart-plugin/libs/
 login-lobby-plugin/build/
 login-lobby-plugin/.gradle/
 login-lobby-plugin/LoginLobby-*.jar
+
+# Velocity 插件产物
+xiaona-velocity-plugin/*.jar
+xiaona-velocity-plugin/build/
