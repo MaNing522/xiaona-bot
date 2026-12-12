@@ -445,6 +445,32 @@ export const AGENT_TOOLS = [
     },
     run: async (args, ctx) => ctx.groupNotice(),
   },
+  {
+    minRole: 'admin',
+    function: {
+      name: 'list_requests',
+      description: '列出还没处理的好友申请、进群申请和群邀请（申请人 QQ、群号、多久之前）。有人问「谁邀请我了」「有没有邀请」「还有哪些申请没处理」时用；引用邀请卡片回复时也可以先用它确认是哪一条。',
+      parameters: { type: 'object', properties: {} },
+    },
+    run: async (args, ctx) => ctx.requests.list(),
+  },
+  {
+    minRole: 'admin',
+    function: {
+      name: 'answer_request',
+      description: '同意或拒绝一条待处理的好友申请 / 进群申请 / 群邀请。target 填申请人 QQ 号、群号，或者 list_requests 里的序号（1、2…）；approve=true 同意，false 拒绝；reason 只在拒绝时有意义（会转达给对方）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: '申请人 QQ 号 / 群号 / 列表序号' },
+          approve: { type: 'boolean', description: 'true=同意，false=拒绝' },
+          reason: { type: 'string', description: '拒绝理由（可选，仅拒绝时生效）' },
+        },
+        required: ['target', 'approve'],
+      },
+    },
+    run: async (args, ctx) => ctx.requests.answer(args.target, args.approve, args.reason),
+  },
 ];
 
 /**

@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import dotenv from 'dotenv';
-import { textToSpeech, cleanVoiceCache, ttsProvider } from './tts.js';
+import { textToSpeech, cleanVoiceCache, ttsProvider, stripEmoji } from './tts.js';
 import { getSearchContext, isSearchEnabled, searchSettings } from './search.js';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
 import { logger, setLogLevel } from './logger.js';
@@ -735,6 +735,7 @@ function buildChatRules({ allowSkip = false, allowVoice = false, allowImage = fa
     let p = `【聊天规则】
 - 你能调用工具来"做事"（已按身份开放对应权限）。需要实时信息或查询数据时**直接调用工具**，不要凭空编造；不需要就别调。查到结果后，用你自己的口吻自然回话，别提"我调用了工具/搜索结果"。
 - **工具是内部动作**：需要查就直接调用，不要在调用前先发一句"我查一下/让我看看"——工具结果回来后直接给最终答复。只有确实要花很久（比如进服务器、走远路）时，才在最终答复里顺带说明。
+- 回复只用纯文本：不要用 emoji 表情符号（客户端里会显示成方块或乱码），也不要用颜文字。
 - **任何** Minecraft 服务器查询都用 \`mc_status\`：问"你自己连的服"→不填 address；问某个具体服务器（给了地址，比如 xxx.com、ip:端口）→填 address。**自己的服、别人的服，一律走 mc_status，绝不要用 web_search 去搜。**
 - 本服玩家的数据（时长/活跃度等）→ \`player_query\`。只有**外部公开的实时信息**（天气、新闻、比分、汇率…）才用 \`web_search\`。
 - **只查当前要查的东西**：历史记录里提过的服务器/玩家不要顺手重复再查，也别一条里塞多个查询。
@@ -1129,6 +1130,11 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         runCommand: (cmd) => runMcCommandBridge(cmd),
         // 小钠自己的 MC 客户端（headless 子进程，离线名 xiaona）：进服、下指令、看地图
         mcbot: mcBot,
+        // 待处理的好友申请 / 进群申请 / 群邀请（引用卡片回复被吞时，让 AI 直接查和批）
+        requests: {
+            list: () => listPendingRequests(),
+            answer: (target, approve, reason) => answerPendingRequest(target, approve, reason),
+        },
         // 生成附近地形俯视图：存盘 → 发到当前会话 → 让视觉模型看一眼 → 摘要回给模型
         mcbotMap: async (radius, look = true) => {
             let m;
@@ -1335,7 +1341,7 @@ const PROFANITY_FIX = [
 ];
 
 function sanitizeOutgoing(text) {
-    let out = String(text ?? '');
+    let out = stripEmoji(String(text ?? ''));
     let hit = false;
     for (const [re, to] of PROFANITY_FIX) {
         if (out.search(re) >= 0) {
@@ -3306,6 +3312,59 @@ const pendingReqs = new Map();
 const PENDING_REQ_MAX = 300;
 /** 通知过期时间：过期后引用它就不再被当成审批（避免很久以后误触） */
 const PENDING_REQ_TTL = 3 * 24 * 60 * 60 * 1000;   // 3 天
+
+/** 申请类型的中文名 */
+function reqKindText(r) {
+    if (r.kind === 'friend') return '好友申请';
+    return r.sub === 'invite' ? '群邀请' : '进群申请';
+}
+
+/** 给 AI 工具用：列出所有待处理申请（不落盘，重启即清空） */
+function listPendingRequests() {
+    const rows = [...pendingReqs.values()].filter((r) => r && r.uid);
+    if (!rows.length) return '当前没有待处理的好友申请、进群申请或群邀请。';
+    const now = Date.now();
+    const lines = [`待处理 ${rows.length} 条：`];
+    rows.forEach((r, i) => {
+        const mins = Math.max(0, Math.round((now - (r.at || now)) / 60000));
+        lines.push(`${i + 1}. ${reqKindText(r)}｜${r.label}｜QQ ${r.uid}`
+            + `${r.gid ? `｜群号 ${r.gid}` : ''}｜${mins} 分钟前`);
+    });
+    lines.push('要处理就用 answer_request：target 填序号或 QQ 号，approve 填 true/false。');
+    return lines.join('\n');
+}
+
+/** 给 AI 工具用：按 QQ 号 / 群号 / 序号同意或拒绝一条申请 */
+async function answerPendingRequest(target, approve, reason) {
+    const all = [...pendingReqs.entries()].filter(([, r]) => r && r.uid);
+    if (!all.length) return '当前没有待处理的好友申请、进群申请或群邀请。';
+    const t = String(target ?? '').trim();
+    if (!t) return '请给出申请人 QQ 号、群号，或列表里的序号。';
+
+    let hit = null;
+    if (/^\d+$/.test(t)) {
+        const idx = Number(t);
+        if (idx >= 1 && idx <= all.length) hit = all[idx - 1];
+    }
+    if (!hit) {
+        hit = all.find(([, r]) => String(r.uid) === t || (r.gid && String(r.gid) === t)) || null;
+    }
+    if (!hit) return `没找到 ${t} 对应的待处理申请（可能已经处理过或已过期），先用 list_requests 看看还剩哪些。`;
+
+    const [, req] = hit;
+    let receipt;
+    try {
+        receipt = await applyVerdict(req, !!approve, String(reason ?? '').trim());
+    } catch (e) {
+        return `处理失败：${e.message}（邀请/申请可能已失效，让对方重新发一次）。`;
+    }
+    // 同一条申请可能生成了多条转发消息，按 flag 一起清掉
+    for (const [id, r] of [...pendingReqs.entries()]) {
+        if (req.flag && r.flag === req.flag) pendingReqs.delete(id);
+    }
+    logger.info(`[申请] AI 已处理：${req.label} → ${approve ? '同意' : '拒绝'}`);
+    return receipt;
+}
 
 /** 陌生人的昵称（不是群成员也能查） */
 async function strangerName(qq) {
