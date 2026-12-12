@@ -1,5 +1,5 @@
 name: Xiaona
-version: '3.2.0'
+version: '3.2.1'
 main: com.xiaona.folia.XiaonaPlugin
 api-version: '1.21'
 description: 小钠桥 - MC 服务器侧的 QQ 互联桥（Paper/Leaves）
