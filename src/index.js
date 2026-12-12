@@ -1671,6 +1671,9 @@ function canBindHere(event) {
         && String(event.group_id ?? '') === MC_BRIDGE_GROUP;
 }
 
+/** 防呆：玩家常把参数写成 <小明>、【小明】、「小明」，先剥掉首尾括号 */
+const stripBrackets = (s) => String(s ?? '').trim().replace(/^[<【「]+|[>】」]+$/g, '').trim();
+
 // ---------- 主人指令：从 GitHub 拉更新（直连 + 多镜像兜底） ----------
 const GIT_TIMEOUT = 30000;
 const GIT_FETCH_TIMEOUT = 15000;   // 真正 fetch 的超时（以前 20 秒 × 9 个源 × 2 次 = 最坏 6 分钟）
@@ -2096,7 +2099,7 @@ async function handleCommand(event, text) {
             return handleRecall(event, arg, r);
 
         case '/解绑': {
-            const r = unbindGame(uid, arg);
+            const r = unbindGame(uid, stripBrackets(arg));
             return sendReply(event, r.ok ? r.msg : `❌ ${r.error}`);
         }
 
@@ -2170,17 +2173,18 @@ async function handleCommand(event, text) {
         case '/绑定': {
             if (!canBindHere(event)) {
                 return sendReply(event, MC_BRIDGE_GROUP
-                    ? `❌ 绑定只能在桥接群（群号 ${MC_BRIDGE_GROUP}）里进行，其他群和私聊都不行。`
-                    : '❌ 绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
+                    ? `绑定只能在桥接群（群号 ${MC_BRIDGE_GROUP}）里进行，其他群和私聊都不行。`
+                    : '绑定功能未启用：还没有配置桥接群（.env 的 MC_BRIDGE_GROUP）。');
             }
-            if (!arg) {
-                return sendReply(event, `❌ 用法：#绑定 <游戏ID>\n游戏ID 支持 1-16 位中英文、数字或下划线，可以直接用游戏里的中文名（如 小明 / Steve）；绑定后即可进服，群里消息也会转发进游戏。每个QQ最多 ${limitOf(uid)} 个。`);
+            const gidArg = stripBrackets(arg);
+            if (!gidArg) {
+                return sendReply(event, `用法：#绑定 游戏ID\n游戏ID 支持 1-16 位中英文、数字或下划线，可以直接用游戏里的中文名（如 小明 / Steve）；绑定后即可进服，群里消息也会转发进游戏。每个QQ最多 ${limitOf(uid)} 个。`);
             }
-            const r = startBind(uid, arg);
-            if (!r.ok) return sendReply(event, `❌ ${r.error}`);
+            const r = startBind(uid, gidArg);
+            if (!r.ok) return sendReply(event, r.error);
             return sendReply(event, [
                 segImageB64(r.image),
-                segText(`🔐 请把图中 4 位数字发到群里（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
+                segText(`请把图中 4 位数字发到群里（${Math.round(r.ttlSec / 60)} 分钟内有效）\n`
                     + `绑定目标：${r.gameId}（第 ${r.count}/${limitOf(uid)} 个）`),
             ]);
         }
