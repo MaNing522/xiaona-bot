@@ -99,6 +99,7 @@ while :; do
         -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 \
         -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:MaxTenuringThreshold=1 \
         -XX:+UseCompactObjectHeaders -XX:ReservedCodeCacheSize=512M -XX:MaxMetaspaceSize=2048M \
+        -DGrimKickOnViaProxy=false -DGrimWarnOnViaProxy=false \
         -jar leaves-1.21.11-160.jar nogui
 
     # 主服退出（正常关闭 / 崩溃）后立刻恢复“维护中”标记，等下一次完全开启再清除
