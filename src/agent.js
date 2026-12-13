@@ -268,10 +268,10 @@ export const AGENT_TOOLS = [
     run: async (_args, ctx) => ctx.balance(),
   },
   {
-    minRole: 'admin',
+    minRole: 'owner',
     function: {
       name: 'mc_command',
-      description: '在 Minecraft 服务器上执行一条命令（如 tp、give、gamemode、time、weather、kill、ban…）。**仅管理员/主人可用**。对方明确要求你改游戏状态时才用（如"把时间调成白天""给某人加个权限"）；只是好奇地问"能不能"不要执行。命令不要带前导斜杠。',
+      description: '以**服务器控制台身份**执行一条 Minecraft 命令（不是无头客户端进服，不需要任何玩家在线）。**仅所有者可用**。可以执行任何命令：tp、give、gamemode、time、ban、data merge、summon、setblock…都行。对方明确要求你改游戏状态时才用；只是好奇地问"能不能"不要执行。命令不要带前导斜杠。不确定参数写法时，先用 mc_complete 拉一次补全。',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: '要执行的服务器命令，不含前导 /，例如 "time set day" 或 "give Steve diamond 1"' } },
@@ -279,6 +279,19 @@ export const AGENT_TOOLS = [
       },
     },
     run: async (args, ctx) => ctx.runCommand(String(args.command || '').trim()),
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'mc_complete',
+      description: '拉取 Minecraft 命令补全（等同在服务器控制台按 Tab），返回命令名或参数的候选。**仅所有者可用**。想确认命令是否存在、参数该怎么写时用它，不要靠猜。部分输入（如 "give " 后面留空格）会列出该位置可填的内容。',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string', description: '正在输入的命令片段，不含前导 /，例如 "g"、"give Steve "、"time set "' } },
+        required: ['command'],
+      },
+    },
+    run: async (args, ctx) => ctx.suggestCommand(String(args.command || '')),
   },
   {
     minRole: 'guest',

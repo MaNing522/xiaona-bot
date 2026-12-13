@@ -31,7 +31,8 @@ const TOOL_HINTS = {
     mcbot_players: '看渲染范围内玩家的距离',
     mcbot_inventory: '查看自己 MC 客户端的背包',
     ai_balance: '查 AI 服务商账户余额（账务信息）',
-    mc_command: '在 Minecraft 服务器上执行命令（tp / give / gamemode / time 等，受白名单限制），只对明确要求改游戏状态的人用',
+    mc_command: '以服务器控制台身份执行 MC 命令（不限命令种类，只有所有者能用；和无头客户端进服是两回事，不需要玩家在线）。只对明确要求改游戏状态的人用，参数拿不准先用 mc_complete',
+    mc_complete: '拉取 MC 命令补全（等同控制台按 Tab），用来确认命令名和参数写法，别靠猜',
     adjust_favor: '按对方的表现小幅调整好感度（±1~5，同一轮最多一次，别报数值给对方）',
     sing: '唱 4~8 句歌：歌词放 lyrics，先搜歌词再唱（`web_search 歌名 歌词`）；系统会合成语音直接发出',
     send_reward_qr: '把赞赏码（收款二维码）图片发到当前会话。有人问怎么赞助/打赏/支持服务器，或想要赞赏码时用；**它是收款用的赞赏码**，不是登录码/验证码/加群码',
@@ -122,9 +123,12 @@ function memorySection(expectedHistory = 20) {
  * 自己那台 MC 客户端的用法：客户端只提供"执行 + 状态"，判断与下一步由模型决定。
  * 写清楚这一点，避免模型以为客户端里有一整套固定流程、或者凭记忆假设状态。
  */
-function mcClientSection() {
+function mcClientSection(role) {
+    const consoleLine = role === 'owner'
+        ? '- 它和 `mc_command` 是两条完全不同的路：`mc_command` 走服务器控制台，不需要这个客户端在线、也不需要任何玩家在线，能跑任何命令（仅所有者可用，参数拿不准先用 `mc_complete` 拉补全）；这个客户端是以玩家身份真进服，受服务器规则和权限限制。别把两者搞混——要给服务器改状态用 `mc_command`，要自己去挖/飞/走用 `mcbot_*`。\n'
+        : '';
     return `【自己的 MC 客户端】
-- 它是执行器不是大脑：你通过工具读状态、下指令，看到结果再决定下一步，别凭记忆假设坐标、背包或谁在线。
+${consoleLine}- 它是执行器不是大脑：你通过工具读状态、下指令，看到结果再决定下一步，别凭记忆假设坐标、背包或谁在线。
 - 动手前先 \`mcbot_status\`：第一行就是「✅ 当前在线：服务器」或「❌ 当前不在线」，以它为准，别猜。在线就别再 \`mcbot_join\`（同一服务器重复 join 不会重连，只会得到「已经在里面」）。
 - 被服务器踢出后不会自动重连，状态第一行会写明原因。别自己反复 join，先把被踢的原因告诉用户；只有用户明确让你重进时才 \`mcbot_join\`。
 - \`develop\` / \`collect\` 这类是一次跑多步的宏，只当起点；效果不对就停掉换做法，没人规定必须按它的流程走。
@@ -171,7 +175,7 @@ export function buildToolPrompt({ role = 'guest', caps = {}, serverInfo = '', sc
         toolsSection(ctx),
         identitySection(ctx),
         memorySection(expectedHistory),
-        mcClientSection(),
+        mcClientSection(role),
         mcSection({ bridgeGroup }),
     ].filter(Boolean).join('\n');
 }

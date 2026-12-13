@@ -48,7 +48,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   POST /bridge/bindcheck 回"某个玩家是否已绑定"
  *   POST /bridge/whitelist 推"谁绑定了游戏ID"
  *   POST /bridge/whitelist_response 回答白名单实时询问
- *   POST /bridge/command  执行一条游戏命令（受白名单约束）
+ *   POST /bridge/command  以控制台身份执行一条游戏命令（allowCommands 含 * 时不限）
+ *   POST /bridge/suggest  拉取命令补全（等同在控制台按 Tab）
  *   POST /bridge/ban      同步封禁名单
  *   GET  /bridge/bans     读取封禁名单
  *   GET  /bridge/status   版本、玩家数、开关、封禁来源 / Plan 可用性
@@ -168,6 +169,7 @@ public class BridgeServer {
         hs.createContext("/bridge/whitelist", ex -> route(ex, this::handleWhitelist));
         hs.createContext("/bridge/whitelist_response", ex -> route(ex, this::handleWhitelistResponse));
         hs.createContext("/bridge/command", ex -> route(ex, this::handleCommand));
+        hs.createContext("/bridge/suggest", ex -> route(ex, this::handleSuggest));
         hs.createContext("/bridge/ban", ex -> route(ex, this::handleBan));
         hs.createContext("/bridge/bans", ex -> route(ex, this::handleBans));
         hs.createContext("/bridge/status", ex -> route(ex, this::handleStatus));
@@ -482,7 +484,8 @@ public class BridgeServer {
         if (command.startsWith("/")) command = command.substring(1);
         if (command.length() > MAX_TEXT) command = command.substring(0, MAX_TEXT);
         String root = command.split("\\s+", 2)[0].toLowerCase(java.util.Locale.ROOT);
-        if ("data".equals(root) && !command.toLowerCase(java.util.Locale.ROOT).matches("^data\\s+get\\b.*")) {
+        boolean allAllowed = bcfg.allowCommands != null && bcfg.allowCommands.contains("*");
+        if (!allAllowed && "data".equals(root) && !command.toLowerCase(java.util.Locale.ROOT).matches("^data\\s+get\\b.*")) {
             sendJson(ex, 403, Map.of("ok", false, "error", "只允许 data get（查询），不允许改数据"));
             return;
         }
@@ -498,6 +501,33 @@ public class BridgeServer {
         m.put("ok", true);
         m.put("command", command);
         if (!out.isBlank()) m.put("result", out.length() > MAX_TEXT ? out.substring(0, MAX_TEXT) : out);
+        sendJson(ex, 200, m);
+    }
+
+    /**
+     * 拉取命令补全。请求体和 /bridge/command 一样是 {"command": "..."}，
+     * 只是不执行，只返回候选（原版命令走 Brigadier，插件命令走各自的 tabComplete）。
+     */
+    private void handleSuggest(HttpExchange ex, String body) throws IOException {
+        if (!toggles.enabled) { sendJson(ex, 403, Map.of("ok", false, "error", "整机已关闭")); return; }
+        if (!bcfg.commandsEnabled) {
+            sendJson(ex, 403, Map.of("ok", false, "error", "游戏命令执行未启用（config.json 的 bridge.commandsEnabled=false）"));
+            return;
+        }
+        JsonObject o;
+        try {
+            o = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
+        } catch (Exception e) {
+            sendJson(ex, 400, Map.of("ok", false, "error", "请求体不是合法 JSON"));
+            return;
+        }
+        String command = opt(o, "command").trim();
+        if (command.length() > MAX_TEXT) command = command.substring(0, MAX_TEXT);
+        List<String> suggestions = GameSuggest.complete(plugin, command);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("command", command);
+        m.put("suggestions", suggestions);
         sendJson(ex, 200, m);
     }
 

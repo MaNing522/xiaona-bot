@@ -25,7 +25,7 @@ import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clea
 import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
-import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
+import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
 import { nextShakeLine } from './shake.js';
 import { parseForwardInput, buildForwardNodes, rawArgAfter } from './forward.js';
 import { maskForwardText, librarySize } from './tencentWords.js';
@@ -1134,8 +1134,9 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
                 return `群公告读取失败：${e.message}`;
             }
         },
-        // 管理员/主人经 AI 执行游戏命令（经桥转发给服务端；白名单由 mod 侧把关）
+        // 所有者经 AI 以控制台身份执行游戏命令（与无头客户端进服无关；插件 allowCommands 含 * 时不限命令）
         runCommand: (cmd) => runMcCommandBridge(cmd),
+        suggestCommand: (cmd) => suggestMcCommand(cmd),
         // 小钠自己的 MC 客户端（headless 子进程，离线名 xiaona）：进服、下指令、看地图
         mcbot: mcBot,
         // 待处理的好友申请 / 进群申请 / 群邀请（引用卡片回复被吞时，让 AI 直接查和批）

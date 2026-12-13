@@ -313,6 +313,7 @@ function warnNoWhitelist(e) {
 
 // ---------- 游戏命令执行（管理员/主人经 AI） ----------
 let warnedNoCommand = false;
+let warnedNoSuggest = false;
 
 /**
  * 让服务端执行一条游戏命令（受 mod 侧 bridge.allowCommands 白名单约束）。
@@ -332,6 +333,27 @@ export async function runMcCommand(command) {
             warnedNoCommand = true;
         }
         return `执行命令「${cmd}」失败：${e.message}`;
+    }
+}
+
+/**
+ * 拉取服务器命令补全（等同在控制台按 Tab），用来确认命令名和参数。
+ * @returns {Promise<string>} 给 AI 看的候选列表文本
+ */
+export async function suggestMcCommand(command) {
+    const cmd = String(command || '').trim();
+    if (!cfg || !cfg.base) return 'MC 桥未配置，无法拉取命令补全。';
+    try {
+        const r = await api('/bridge/suggest', { method: 'POST', body: { command: cmd }, timeoutMs: 8000 });
+        const list = Array.isArray(r && r.suggestions) ? r.suggestions : [];
+        if (!list.length) return `「${cmd}」没有补全候选（命令不存在，或该位置不接受输入）。`;
+        return `「${cmd}」的补全候选：${list.join('、')}`;
+    } catch (e) {
+        if (!warnedNoSuggest && /\b40[34]\b/.test(e.message)) {
+            logger.error(`[MC桥] 拉取命令补全失败：${e.message}。需要插件 ≥ 3.2.2 的 /bridge/suggest。`);
+            warnedNoSuggest = true;
+        }
+        return `拉取「${cmd}」的补全失败：${e.message}`;
     }
 }
 

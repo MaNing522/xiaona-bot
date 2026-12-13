@@ -5,9 +5,12 @@ import { AGENT_TOOLS, ROLE_RANK, toolsForRole, runAgentLoop, runAgentReply, deci
 const names = (role) => toolsForRole(role).map((t) => t.function.name);
 
 describe('toolsForRole（对应身份对应调用）', () => {
-  it('所有者/主人拿到全部工具', () => {
+  it('所有者拿到全部工具，主人拿不到 owner 专属工具', () => {
     expect(names('owner')).toHaveLength(AGENT_TOOLS.length);
-    expect(names('master')).toHaveLength(AGENT_TOOLS.length);
+    const ownerOnly = AGENT_TOOLS.filter((t) => t.minRole === 'owner').map((t) => t.function.name);
+    expect(names('master')).toHaveLength(AGENT_TOOLS.length - ownerOnly.length);
+    expect(names('master')).not.toContain('mc_command');
+    expect(names('master')).not.toContain('mc_complete');
   });
 
   it('普通用户拿不到账务类工具 ai_balance', () => {
