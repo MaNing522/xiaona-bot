@@ -158,9 +158,14 @@ cd c:\QQBot; .\restart.bat
 
 ## 8. 主服（简幻欢面板）怎么连 —— 凭据别再问用户要
 
-**凭据已存在 `.deploy/sftp.env`（`SFTP_HOST` / `SFTP_PORT` / `SFTP_USER` / `SFTP_PASS`），`.deploy/` 已被 `.gitignore` 忽略，绝不要把它写进任何入库文件、日志或回复里。** 需要连主服时直接读这个文件，不要再让用户重发。
+**凭据在 `.deploy/sftp.env`（`SFTP_HOST` / `SFTP_PORT` / `SFTP_USER` / `SFTP_PASS`），`.deploy/` 已被 `.gitignore` 忽略。** 需要连主服时先读这个文件。
 
-- **这个工作区会被重置成 git 状态，`.deploy/`（未跟踪文件）会一起消失**（2026-12-13 踩过：凭据丢了，用户很生气）。所以凭据和脚本另外备份了一份：`/root/.xiaona-sftp.env` + `/root/.xiaona/sftp.py`，`sftp.py` 读不到同目录 `sftp.env` 时会自动回退到 `/root` 那份。**开新会话先 `python3 /root/.xiaona/sftp.py ls /plugins` 试一下**，两者都丢了才向用户要。
+- **`MaNing522/xiaona-bot` 是公开仓库**（匿名 `git ls-remote` 能读到 HEAD），所以密码**绝对不能**写进任何被跟踪的文件（AGENTS.md、README、config.json 都不行）。
+- **工作区会被重置成 git 状态**，未跟踪的 `.deploy/`、`/root/.xiaona*`、`/tmp` 全都会被清掉（2026-12-13 连续踩了两次，`/root` 那份备份也是这次发现被清的）。所以：先 `python3 .deploy/sftp.py ls /` 探一下，文件不在就按下面模板重建，凭据此时只能向用户要一次（他自己也会给）。
+  ```bash
+  mkdir -p .deploy && printf 'SFTP_HOST=%s\nSFTP_PORT=2103\nSFTP_USER=%s\nSFTP_PASS=%s\n' '<host>' '<user>' '<pass>' > .deploy/sftp.env
+  ```
+- 重建脚本时不要忘了 `pip3 install paramiko -i https://pypi.tuna.tsinghua.edu.cn/simple`（重置后 venv 里的包也没了）。
 
 ```bash
 # 列目录 / 下载 / 上传 / 删除 / 建目录（在仓库根执行）
@@ -176,6 +181,7 @@ python3 .deploy/sftp.py mkdir /plugins/Xiaona
 - 2026-12-12 实查插件清单：DynamicBotPrefix、GrimAC、HuskHomes、LuckPerms、PearlStasisFix、Plan、SkinsRestorer、spark、ViaVersion/ViaBackwards/ViaRewind、xiaona-folia、xiaona-restart；停用里还有 AuthMe、FakePlayerPlus、foilcarpet、folia-redstone-region、LitematicaFolia。
 - **主服核心是 Leaves（Paper 分支），不是 Folia**：`leaves-1.21.11-*.jar`，插件按 Paper API 写就行（Folia 的 region 调度不适用）；日志里偶尔出现的 `Folia Async Scheduler Thread` 只是 Leaves 内部沿用的线程名，别被误导。
 - 2026-12-13：装了 **GlobalReplay 0.1.0**（Modrinth，`paper` 加载器，支持 1.21.11）到 `/plugins/globalreplay-0.1.0.jar`，命令 `/replay <enter|pause|speed|goto|focus|exit|list|reload>`，权限 `globalreplay.enter`（默认 op）。它 `softdepend: packetevents`（真玩家 NPC 还原皮肤用），没装时用 ArmorStand 假人；主服那份 `packetevents-spigot-2.14.0.jar.bak` 是停用的（Grim 2.3.75 自带 shaded PE），所以 NPC 走 ArmorStand 兜底。jar 里 `libraries: org.lz4:lz4-java:1.8.1` 首次启动要从 Maven 下载，启动失败先看这条。
-- **「自动图腾被卡」的元凶（2026-12-13）**：Grim 的 **MultiActionsC**（stableKey `grim.multiactions.inventory_click_while_moving`，"Clicked in inventory while moving"）在 flag 后会 `PacketReceiveEvent.setCancelled(true)` 直接丢掉 `CLICK_WINDOW`，所以边跑/潜行/有移动输入时点背包会被服务端丢弃（客户端预测已换手，看起来就是"卡住/回弹"）。已在 `/permissions.yml` 里加 `grim.exempt.multiactionsc: default: true` 全局豁免。Grim 的每检查权限是 `grim.exempt.<configName 小写>` / `grim.nosetback.<…>` / `grim.nomodifypacket.<…>`（后者只停"取消包"、保留警报），可用 `/permissions.yml` 批量生效，也可用 `lp group default permission set …` 热生效。
-- `/permissions.yml` 是 **Bukkit 顶层权限节点**格式（`节点名: {default: true, description: …}`），**不需要** `permissions:` 包裹；`config/paper-global.yml` 里 `misc.load-permissions-yml-before-plugins: true` 让它在插件加载前生效。改它要重启。
+- **「自动图腾被卡」的元凶（2026-12-13）**：Grim 的 **MultiActionsC**（stableKey `grim.multiactions.inventory_click_while_moving`，"Clicked in inventory while moving"）在 flag 后会 `PacketReceiveEvent.setCancelled(true)` 直接丢掉 `CLICK_WINDOW`，所以边跑/潜行/有移动输入时点背包会被服务端丢弃（客户端预测已换手，看起来就是"卡住/回弹"）。Grim 里其它会取消点击的是 `CrashD/F`、`BadPacketsP`、`PacketOrderA/K`（`MultiActionsD` 只记录、不取消）。**豁免要走 LuckPerms，走 `/permissions.yml` 的 `default: true` 不生效**（Grim 的 `hasPermission` 经 LuckPerms 解析）：`lp group default permission set grim.exempt.multiactionsc true`，LuckPerms 的 recalc 事件会让 Grim 即时刷新，不用重启；改完玩家要重连一次，把之前被丢弃点击造成的背包漂移清掉。三种权限节点：`grim.exempt.<检查名小写>`（整体豁免）/ `grim.nosetback.<…>` / `grim.nomodifypacket.<…>`（只停"取消包"、保留警报）。
+- **`/permissions.yml` 别重复声明服务器自带的节点**：`bukkit.command.bot` 由 Leaves 自己注册（默认 OP），再写一遍每次启动都报 `Permission ... was already defined`。文件是顶层权限节点格式（`节点名: {default: true}`），不需要 `permissions:` 包裹；`config/paper-global.yml` 的 `misc.load-permissions-yml-before-plugins: true` 让它在插件加载前生效，改它要重启。
+- 2026-12-13：`config/paper-global.yml` 的 `unsupported-settings.allow-permanent-block-break-exploits` 已改为 `true`（对应 Spigot 同名项，Spigot 的 `spigot.yml` 里没有这个键），重启后生效。
 
