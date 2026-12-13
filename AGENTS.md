@@ -160,6 +160,8 @@ cd c:\QQBot; .\restart.bat
 
 **凭据已存在 `.deploy/sftp.env`（`SFTP_HOST` / `SFTP_PORT` / `SFTP_USER` / `SFTP_PASS`），`.deploy/` 已被 `.gitignore` 忽略，绝不要把它写进任何入库文件、日志或回复里。** 需要连主服时直接读这个文件，不要再让用户重发。
 
+- **这个工作区会被重置成 git 状态，`.deploy/`（未跟踪文件）会一起消失**（2026-12-13 踩过：凭据丢了，用户很生气）。所以凭据和脚本另外备份了一份：`/root/.xiaona-sftp.env` + `/root/.xiaona/sftp.py`，`sftp.py` 读不到同目录 `sftp.env` 时会自动回退到 `/root` 那份。**开新会话先 `python3 /root/.xiaona/sftp.py ls /plugins` 试一下**，两者都丢了才向用户要。
+
 ```bash
 # 列目录 / 下载 / 上传 / 删除 / 建目录（在仓库根执行）
 python3 .deploy/sftp.py ls /plugins
