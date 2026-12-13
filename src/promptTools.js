@@ -22,7 +22,7 @@ const TOOL_HINTS = {
     mcbot_leave: '退出当前的 MC 服务器',
     mcbot_status: '**动手前先看它**：自己的服务器、坐标、血量、背包、附近玩家、任务进度（含有没有任务在跑）',
     mcbot_chat: '在游戏公屏发言',
-    mcbot_command: '发送服务器命令（/login、/reg、/spawn 等，自动补 /）',
+    mcbot_command: '以小钠的玩家身份发玩家命令（/login、/reg、/spawn、/home、/tpa 这类，必须由这个玩家发出时才用）；服务器管理命令用 mc_command，别为跑命令去进服',
     mcbot_cmd: '给 MC 客户端下任务指令（它只是执行器，决策在你）：goto 坐标 / fly 坐标 / get 物品 [数量] / mine 方块 [数量] / food [单位] / collect 方块 [数量] / develop / pvp [玩家] / mace / follow / stop / xray / toss / win 看当前界面 / click <槽位> 点菜单项 / use <槽位> 右键手持物品 等。get/mine/food/goto 走 AltoClef 任务链，后台执行，用 mcbot_status 看进度',
     mcbot_map: '画附近地形的俯视地图：存成图片并发到当前 QQ 会话，同时给你地形摘要和画面描述（水/岩浆/建筑/玩家）。有人问"周围什么样"时用',
     mcbot_mapitem: '把物品栏里的地图物品导出成图片发到当前 QQ 会话，并把地图画面（占比最大的地形、水域、未探索比例、标记数）和视觉描述一起给你。要求小钠身上有地图，且这张图探索过',

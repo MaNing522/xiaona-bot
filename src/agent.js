@@ -197,7 +197,7 @@ export const AGENT_TOOLS = [
     minRole: 'admin',
     function: {
       name: 'mcbot_chat',
-      description: '让小钠在游戏公屏发言。**要执行服务器命令（/login、/spawn 等）请用 mcbot_command**。',
+      description: '让小钠在游戏公屏发言。要执行服务器管理命令请用 mc_command（控制台，不需要进服）。',
       parameters: {
         type: 'object',
         properties: { text: { type: 'string', description: '要说的话（最多 200 字）' } },
@@ -210,7 +210,7 @@ export const AGENT_TOOLS = [
     minRole: 'admin',
     function: {
       name: 'mcbot_command',
-      description: '以小钠的 MC 客户端执行一条服务器命令（不用写 / 也行，会自动补）。适合 /login、/reg、/spawn、/home 等服务器指令。',
+      description: '以小钠**自己的 MC 客户端（玩家身份）**发一条玩家命令，只有在它已经进服、且命令必须由这个玩家发出时才用（如 /login、/reg、/spawn、/home、/tpa）。**服务器管理命令（tp/give/gamemode/time/weather/ban/op/setblock/data…）一律用 mc_command 走控制台，绝对不要为了跑命令去 mcbot_join 进服。**',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: '命令内容，如 /login 密码 或 spawn' } },
