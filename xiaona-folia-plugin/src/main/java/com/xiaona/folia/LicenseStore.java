@@ -142,12 +142,31 @@ public class LicenseStore {
     }
 
     // ---------- App 调用 ----------
-    /** 激活：绑定并消耗 1 次使用机会 */
+    /** 激活：只登记设备，不消耗次数 */
     public synchronized Result activate(String code, String deviceId) {
-        return consume(code, deviceId);
+        String dev = deviceId == null ? "" : deviceId.trim();
+        Entry e = lookup(code);
+        if (e == null) return new Result(false, "卡密不存在", 0, 0, -1);
+        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", remaining(e), e.total, e.status);
+        if (e.total >= 0 && e.used >= e.total) {
+            return new Result(false, "使用次数已用完", 0, e.total, e.status);
+        }
+        long now = System.currentTimeMillis();
+        if (!dev.isEmpty()) {
+            Device d = find(e, dev);
+            if (d == null) {
+                d = new Device();
+                d.id = dev;
+                d.firstUsedAt = now;
+                e.devices.add(d);
+            }
+            d.lastUsedAt = now;
+        }
+        save();
+        return new Result(true, "ok", remaining(e), e.total, e.status);
     }
 
-    /** 校验：每次使用消耗 1 次机会 */
+    /** 校验：每次使用消耗 1 次机会（激活本身不扣） */
     public synchronized Result verify(String code, String deviceId) {
         return consume(code, deviceId);
     }
