@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.xiaona'
-version = '3.2.4'
+version = '3.2.5'
 
 repositories {
     mavenCentral()
@@ -12,6 +12,8 @@ repositories {
 
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
+    // ConsoleCapture 直接挂到服务端的 log4j2 根 Appender 上抓命令反馈（Paper 的日志后端是 log4j2）
+    compileOnly 'org.apache.logging.log4j:log4j-core:2.25.1'
 }
 
 java {

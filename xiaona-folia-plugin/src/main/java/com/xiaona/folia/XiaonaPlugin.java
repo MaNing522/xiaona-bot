@@ -15,6 +15,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,6 +34,7 @@ public class XiaonaPlugin extends JavaPlugin {
     private BindBoard bindBoard;
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
+    private LicenseStore licenseStore;
     private MotdListener motd;
     private final Map<UUID, BukkitTask> trackTasks = new ConcurrentHashMap<>();
 
@@ -69,8 +71,11 @@ public class XiaonaPlugin extends JavaPlugin {
                 positions = new PositionHistory(this, config.heatmap.saveSec);
             }
 
+            // 外部 App 卡密（data/licenses.json）：命令和管理都要用，路由是否开放由 config.license.enabled 决定
+            licenseStore = new LicenseStore(getDataFolder().toPath().resolve("data").resolve("licenses.json"));
+
             bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
-                    bindBoard, whitelistGate, positions);
+                    bindBoard, whitelistGate, positions, licenseStore);
 
             getServer().getPluginManager().registerEvents(new EventListeners(this), this);
             motd = new MotdListener(this);
@@ -300,8 +305,61 @@ public class XiaonaPlugin extends JavaPlugin {
             else sender.sendMessage("未知项：" + sub);
             return true;
         }
-        sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off]");
+        if ("license".equals(sub)) {
+            onLicenseCommand(sender, args);
+            return true;
+        }
+        sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off|license ...]");
         return true;
+    }
+
+    /** /xiaona license generate <天数> <数量> | revoke <卡密> | list */
+    private void onLicenseCommand(CommandSender sender, String[] args) {
+        if (licenseStore == null) {
+            sender.sendMessage("卡密存储未初始化。");
+            return;
+        }
+        if (args.length < 2) {
+            sender.sendMessage("用法：/xiaona license <generate <天数> <数量>|revoke <卡密>|list>");
+            return;
+        }
+        String op = args[1].toLowerCase();
+        if ("generate".equals(op)) {
+            int days = args.length >= 3 ? parseInt(args[2], 30) : 30;
+            int count = args.length >= 4 ? parseInt(args[3], 1) : 1;
+            List<String> codes = licenseStore.generate(days, count, "");
+            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（" + (days > 0 ? days + " 天" : "永久") + "）：");
+            for (String c : codes) sender.sendMessage("  " + c);
+            return;
+        }
+        if ("revoke".equals(op) && args.length >= 3) {
+            boolean ok = licenseStore.revoke(args[2]);
+            sender.sendMessage(ok ? "✅ 已吊销该卡密，已绑定的设备同时解绑。" : "❌ 没找到这个卡密。");
+            return;
+        }
+        if ("list".equals(op)) {
+            int limit = args.length >= 3 ? parseInt(args[2], 200) : 200;
+            List<Map<String, Object>> list = licenseStore.list(limit);
+            sender.sendMessage("[卡密] 共 " + licenseStore.size() + " 条（未激活 "
+                    + licenseStore.count(LicenseStore.STATUS_UNUSED) + " / 已激活 "
+                    + licenseStore.count(LicenseStore.STATUS_ACTIVE) + " / 已吊销 "
+                    + licenseStore.count(LicenseStore.STATUS_REVOKED) + "）");
+            for (Map<String, Object> m : list) {
+                String dev = String.valueOf(m.get("device"));
+                sender.sendMessage("  " + m.get("id") + " · " + m.get("status") + " · " + m.get("expiresAt")
+                        + (dev.isEmpty() ? "" : " · 设备 " + dev));
+            }
+            return;
+        }
+        sender.sendMessage("用法：/xiaona license <generate <天数> <数量>|revoke <卡密>|list>");
+    }
+
+    private static int parseInt(String s, int def) {
+        try {
+            return Integer.parseInt(s == null ? "" : s.trim());
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     private String statusLine() {

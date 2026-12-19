@@ -81,6 +81,7 @@ public class BridgeServer {
     private final McEvents events;
     private final RuntimeToggles toggles;
     private final BridgeAuth auth;
+    private final LicenseApi licenseApi;
     private final BindBoard board;
     private final WhitelistGate whitelistGate;
     private final PositionHistory positions;
@@ -94,7 +95,8 @@ public class BridgeServer {
     private volatile long cmdWindowStart = System.currentTimeMillis();
 
     public BridgeServer(Plugin plugin, String version, Config cfg, McEvents events, RuntimeToggles toggles,
-                        BindBoard board, WhitelistGate whitelistGate, PositionHistory positions) {
+                        BindBoard board, WhitelistGate whitelistGate, PositionHistory positions,
+                        LicenseStore licenseStore) {
         this.plugin = plugin;
         this.version = version;
         this.cfg = cfg;
@@ -106,6 +108,8 @@ public class BridgeServer {
         this.whitelistGate = whitelistGate;
         this.positions = positions;
         this.auth = new BridgeAuth(cfg.bridge);
+        this.licenseApi = cfg.license != null && cfg.license.enabled && licenseStore != null
+                ? new LicenseApi(licenseStore, cfg.license) : null;
         this.planAvail = new PlanAvailability(plugin, this.pcfg);
     }
 
@@ -173,6 +177,8 @@ public class BridgeServer {
         hs.createContext("/bridge/ban", ex -> route(ex, this::handleBan));
         hs.createContext("/bridge/bans", ex -> route(ex, this::handleBans));
         hs.createContext("/bridge/status", ex -> route(ex, this::handleStatus));
+        // 外部 App 的卡密接口：独立鉴权（不复用 /bridge/* 的 HMAC 密钥），见 LicenseApi
+        if (licenseApi != null) hs.createContext("/app/license/", this::handleLicense);
         hs.createContext("/", ex -> route(ex, this::handleNotFound));
         hs.setExecutor(new ThreadPoolExecutor(4, 32, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(),
                 r -> {
@@ -212,6 +218,23 @@ public class BridgeServer {
             h.handle(ex, body);
         } catch (Exception e) {
             try { sendJson(ex, 500, Map.of("ok", false, "error", String.valueOf(e.getMessage()))); } catch (Exception ignored) {}
+        } finally {
+            try { ex.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    // ---------- 外部 App 卡密 ----------
+    /**
+     * /app/license/* 不走 BridgeAuth：外部 App 只持有卡密，不能拿到 bot 与服之间的共享 secret。
+     * 校验（可选 App Key）、限流与业务都在 LicenseApi 里。
+     */
+    private void handleLicense(HttpExchange ex) {
+        try {
+            String ip = clientIp(ex);
+            String body = readBody(ex);
+            licenseApi.handle(ex, body, ip);
+        } catch (Exception e) {
+            try { sendJson(ex, 500, Map.of("valid", false, "message", String.valueOf(e.getMessage()))); } catch (Exception ignored) {}
         } finally {
             try { ex.close(); } catch (Exception ignored) {}
         }

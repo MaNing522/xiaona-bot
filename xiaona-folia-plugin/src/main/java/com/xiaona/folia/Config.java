@@ -27,6 +27,7 @@ public class Config {
     public Whitelist whitelist = new Whitelist();
     public Heatmap heatmap = new Heatmap();
     public Plux plux = new Plux();
+    public License license = new License();
 
     /**
      * PluxLogin 登录插件：改密码 / 同步 QQ 绑定由小钠桥直接调用它的内部方法；
@@ -43,6 +44,17 @@ public class Config {
     public static class Heatmap {
         public boolean enabled = true;
         public int saveSec = 60;   // 落盘间隔（秒），5~3600
+    }
+
+    /**
+     * 外部 App 的卡密接口（/app/license/*）。与 bridge 分开：不复用 bot 的 HMAC 密钥，
+     * 凭据只有卡密本身；appKey 是用来挡裸扫的可选 App 级密钥。
+     */
+    public static class License {
+        public boolean enabled = true;
+        public String appKey = "";          // 可选；非空时请求必须带 X-App-Key
+        public int ipPerMinute = 20;        // 同一 IP 每分钟请求上限，0 = 不限
+        public int codePerMinute = 10;      // 同一卡密每分钟请求上限，0 = 不限
     }
 
     /** 未绑定玩家的侧边栏计分板（白名单模式下自动停用） */
@@ -135,6 +147,11 @@ public class Config {
     }
 
     private void normalize() {
+        if (license == null) license = new License();
+        if (license.appKey == null) license.appKey = "";
+        license.appKey = license.appKey.trim();
+        if (license.ipPerMinute < 0) license.ipPerMinute = 20;
+        if (license.codePerMinute < 0) license.codePerMinute = 10;
         if (bridge == null) bridge = new Bridge();
         if (bridge.secret == null) bridge.secret = "";
         bridge.secret = bridge.secret.trim();
