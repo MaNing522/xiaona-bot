@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { randomDelayMs, normalizeQzone, qzoneStatus, postQzoneNow, flattenComments, pickNewComments } from '../src/qzone.js';
+import {
+  randomDelayMs,
+  normalizeQzone,
+  qzoneStatus,
+  postQzoneNow,
+  flattenComments,
+  pickNewComments,
+  buildPostPrompt,
+  ownPostsText,
+} from '../src/qzone.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -37,6 +46,31 @@ describe('QQ 空间自动说说', () => {
 
   it('未初始化时手动发布给出明确错误', async () => {
     await expect(postQzoneNow()).rejects.toThrow('机器人未连接');
+  });
+
+  it('说说提示词带上最近聊天素材，并要求只借话题、不点名不复述', () => {
+    const p = buildPostPrompt({
+      recentChats: '对方：今天好累\n小钠：那就早点睡',
+      recent: '昨天吃了火锅',
+      style: '风格要求：俏皮一点。',
+      maxLength: 88,
+    });
+    expect(p).toContain('今天好累');
+    expect(p).toContain('不要点名');
+    expect(p).toContain('不要复述原话');
+    expect(p).toContain('昨天吃了火锅');
+    expect(p).toContain('俏皮一点');
+    expect(p).toContain('88');
+  });
+
+  it('没有聊天素材时也能正常拼提示词', () => {
+    const p = buildPostPrompt({ maxLength: 60 });
+    expect(p).toContain('只输出说说正文');
+    expect(p).not.toContain('最近你和人聊到过这些');
+  });
+
+  it('聊天里看自己的说说：没发过时给出明确提示', () => {
+    expect(ownPostsText(5)).toContain('还没在 QQ 空间发过说说');
   });
 
   it('评论拍平：一级评论带昵称，二级回复标注回复谁，空内容剔除', () => {

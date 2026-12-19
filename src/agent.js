@@ -439,6 +439,18 @@ export const AGENT_TOOLS = [
   {
     minRole: 'guest',
     function: {
+      name: 'read_qzone',
+      description: '看看你自己（小钠）最近在 QQ 空间发过的说说。有人问「你空间发了什么/最近发过啥」、聊到发说说，或你想接着自己之前的话题聊时用；这里只有你自己发的说说，不是别人的空间。',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'integer', description: '看几条（可选，默认 8，最多 30）' } },
+      },
+    },
+    run: async (args, ctx) => (ctx.readQzone ? ctx.readQzone(args.limit) : '当前场景看不了空间说说。'),
+  },
+  {
+    minRole: 'guest',
+    function: {
       name: 'group_notice',
       description: '读当前群的群公告（群规、活动、注意事项常写在这里）。只有在群聊里能用；私聊/游戏里会说明看不到。有人问「群公告写了什么」「群规是什么」时用。',
       parameters: { type: 'object', properties: {} },

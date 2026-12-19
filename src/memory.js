@@ -374,6 +374,28 @@ export function historyContext(key, limit) {
   return '【最近对话】' + HISTORY_TAIL + last.map((m) => lineOf(m)).join('\n');
 }
 
+/**
+ * 跨人取「最近聊过什么」，给空间说说当素材用（不绑定某个人）。
+ * 出于隐私，只回内容、不带头像/QQ号/群号：调用方自己决定怎么用。
+ * @param {number} [limit] 取多少条（1~50，默认 12）
+ * @param {number} [maxAgeMs] 只看这段时间内的（默认 7 天；没有则退回最新几条）
+ * @returns {string[]} 形如“对方：…”/“小钠：…”的短句，按时间从早到晚
+ */
+export function recentChatLines(limit = 12, maxAgeMs = 7 * 86400000) {
+  if (!db) return [];
+  const n = Math.min(50, Math.max(1, Math.round(Number(limit)) || 12));
+  const since = Date.now() - (Number(maxAgeMs) > 0 ? Number(maxAgeMs) : 7 * 86400000);
+  const q = (where) => db
+    .prepare(
+      `SELECT role, content FROM messages WHERE content <> ''${where ? ' AND ts >= ?' : ''} ORDER BY id DESC LIMIT ?`,
+    )
+    .all(...(where ? [since, n] : [n]))
+    .reverse();
+  let rows = q(true);
+  if (!rows.length) rows = q(false);
+  return rows.map((m) => `${m.role === 'ai' ? '小钠' : '对方'}：${String(m.content).replace(/\s+/g, ' ').slice(0, 80)}`);
+}
+
 /** 关闭数据库（主要供测试与优雅退出使用） */
 export function closeMemory() {
   if (!db) return;

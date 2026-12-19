@@ -8,12 +8,15 @@
 // 参数全部来自 config.json 的 qzone 段（网页「全局设置」可改，热加载生效）。
 // 调度状态落盘到 data/qzone.json，重启不会重置下次发布时间。
 // ============================================================
+import fs from 'fs';
 import path from 'path';
 import { config, DEFAULTS } from './config.js';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
 import { logger } from './logger.js';
 import { chatCompletionRaw, isAiEnabled } from './aiService.js';
 import { runAgentReply } from './agent.js';
+import { recentChatLines } from './memory.js';
+import { ROOT } from './paths.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
@@ -36,6 +39,22 @@ let state = emptyState();
 let timer = null;
 let busy = false;
 let authCache = null;
+
+// 人设（prompt.txt）按 mtime 缓存：和聊天用同一份人设，改了不用重启
+const PERSONA_PATH = path.join(ROOT, 'prompt.txt');
+let personaCache = { mtimeMs: 0, text: '' };
+function personaText() {
+  try {
+    const st = fs.statSync(PERSONA_PATH);
+    if (st.mtimeMs !== personaCache.mtimeMs) {
+      const text = fs.readFileSync(PERSONA_PATH, 'utf-8').trim();
+      if (text) personaCache = { mtimeMs: st.mtimeMs, text };
+    }
+  } catch {
+    /* 读不到就继续用上一次的人设（或空） */
+  }
+  return personaCache.text;
+}
 
 function emptyState() {
   return {
@@ -233,11 +252,14 @@ function cleanAiText(text, maxLen) {
   return t;
 }
 
-async function aiText(prompt, maxLen) {
+async function aiText(prompt, maxLen, system = personaText()) {
   if (!isAiEnabled()) throw new Error('AI 未配置，无法生成内容');
-  // 和聊天/识图同一个 agent 内核，只是没有工具、只跑一步
+  // 和聊天/识图同一个 agent 内核，只是没有工具、只跑一步；system 用 prompt.txt 的人设
   const { reply } = await runAgentReply({
-    messages: [{ role: 'user', content: prompt }],
+    messages: [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      { role: 'user', content: prompt },
+    ],
     chat: (body) => chatCompletionRaw({
       messages: body.messages,
       temperature: 0.9,
@@ -256,16 +278,28 @@ function recentTitles() {
   return state.posts.slice(0, 5).map((p) => p.content).filter(Boolean).join(' / ');
 }
 
+/**
+ * 组装「写说说」的提示词（纯函数，方便单测）。
+ * 素材里会带最近聊天，但明确要求只借话题、不点名不复述，避免把私聊内容抖到空间。
+ */
+export function buildPostPrompt({ recentChats = '', recent = '', style = '', maxLength = 120 } = {}) {
+  return [
+    '你在发 QQ 空间说说：写 1~2 句日常，口语化、有生活感，像随手记一下自己的一天。',
+    recentChats
+      ? `最近你和人聊到过这些，可以挑一个轻松的话题当引子（只借话题和情绪，**不要点名、不要复述原话**，不要写群号、QQ号、地址、账号等隐私）：\n${recentChats}`
+      : '',
+    recent ? `你最近发过的说说：${recent}。不要重复这些内容或句式。` : '',
+    style,
+    `不要提你是 AI 或机器人，不要解释，不要加引号，不超过 ${maxLength} 字。只输出说说正文。`,
+  ].filter(Boolean).join('\n');
+}
+
 async function genPost(q) {
   const recent = recentTitles();
   const style = q.stylePrompt ? `风格要求：${q.stylePrompt}。` : '';
-  const prompt = [
-    '你是「小钠」，一个住在 QQ 里的可爱机器人女孩，正在发 QQ 空间说说。',
-    `写 1~2 句日常说说，口语化、有生活感，不要提你是 AI 或机器人，不要解释，不要加引号，不超过 ${q.maxLength} 字。`,
-    style,
-    recent ? `最近发过：${recent}。不要重复这些内容或句式。` : '',
-    '只输出说说正文。',
-  ].filter(Boolean).join('\n');
+  // 最近聊天只取最近几条，既让说说有生活感，也避免一次塞太多
+  const chats = recentChatLines(10).join('\n');
+  const prompt = buildPostPrompt({ recentChats: chats, recent, style, maxLength: q.maxLength });
   return aiText(prompt, q.maxLength);
 }
 
@@ -276,6 +310,21 @@ async function genSelfComment(q, postContent) {
     '现在给自己补一条评论，像朋友接话一样补充一句，口语化，不要提你是机器人，不要加引号。只输出评论。',
   ].join('\n');
   return aiText(prompt, Math.min(q.maxLength, 80));
+}
+
+/**
+ * 聊天里让 AI 看自己发过的说说（只有自己发的，不含别人的空间）。
+ * @param {number} [limit] 看几条（1~30，默认 8）
+ */
+export function ownPostsText(limit = 8) {
+  const n = clampInt(limit, 8, 1, MAX_POSTS);
+  const posts = state.posts.filter((p) => p && p.content).slice(0, n);
+  if (!posts.length) return '你还没在 QQ 空间发过说说。';
+  const lines = posts.map((p, i) => {
+    const t = p.time ? new Date(Number(p.time)).toLocaleString('zh-CN', { hour12: false }) : '';
+    return `${i + 1}. ${p.content}${t ? `（${t}）` : ''}`;
+  });
+  return `你最近在 QQ 空间发过的说说：\n${lines.join('\n')}`;
 }
 
 /** 评论内容清洗：压成一行、截断，避免把整段长评塞进提示词 */

@@ -308,4 +308,12 @@ describe('sleep / read_history（新工具）', () => {
     expect(tool.minRole).toBe('guest');
     expect(tool.function.description).toContain('30');
   });
+
+  it('read_qzone 把查看条数交给 ctx.readQzone，普通用户也能看自己的说说', async () => {
+    const tool = AGENT_TOOLS.find((t) => t.function.name === 'read_qzone');
+    expect(tool).toBeTruthy();
+    expect(tool.minRole).toBe('guest');
+    const out = await tool.run({ limit: 5 }, { readQzone: (n) => `posts=${n}` });
+    expect(out).toBe('posts=5');
+  });
 });

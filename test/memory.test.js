@@ -12,6 +12,7 @@ import {
   clearMemory,
   memoryContext,
   historyContext,
+  recentChatLines,
   searchMemory,
   closeMemory,
 } from '../src/memory.js';
@@ -318,5 +319,24 @@ describe('memoryContext 自动带上最近对话 / historyContext（供 read_his
   it('historyContext 没有记录时返回空串', () => {
     initMemory(dir);
     expect(historyContext('u:404', 10)).toBe('');
+  });
+
+  it('recentChatLines 跨人取最近对话给说说当素材，且不带 QQ 号/群号', () => {
+    initMemory(dir);
+    recordMessage('u:10001', 'user', '今晚想吃火锅', { name: '小明', qq: '10001', scene: 'g:123' });
+    recordMessage('u:10001', 'ai', '我也要', { scene: 'g:123' });
+    recordMessage('u:10002', 'user', '明天还要上班', { name: '小红', qq: '10002', scene: 'p:10002' });
+    const text = recentChatLines(10).join('\n');
+    expect(text).toContain('对方：明天还要上班');
+    expect(text).toContain('对方：今晚想吃火锅');
+    expect(text).toContain('小钠：我也要');
+    expect(text).not.toContain('10001');
+    expect(text).not.toContain('10002');
+    expect(text).not.toContain('[群123]');
+  });
+
+  it('没有可用的聊天素材时 recentChatLines 返回空数组', () => {
+    initMemory(dir);
+    expect(recentChatLines(10)).toEqual([]);
   });
 });

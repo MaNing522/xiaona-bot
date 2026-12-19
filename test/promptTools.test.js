@@ -21,6 +21,7 @@ describe('buildToolPrompt', () => {
   it('普通用户看不到管理员工具', () => {
     const p = buildToolPrompt({ role: 'guest' });
     expect(p).toContain('web_search');
+    expect(p).toContain('read_qzone');
     expect(p).not.toContain('mc_command');
     expect(p).not.toContain('ai_balance');
     expect(p).not.toContain('write_note');

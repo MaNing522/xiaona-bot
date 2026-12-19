@@ -34,7 +34,7 @@ import { transcribe, voiceDuration, asrEnabled, setAudioConverter } from './asr.
 import { config, reloadConfig, watchConfig } from './config.js';
 import * as chatCfg from './chatSettings.js';
 import { initNotes, writeNote, readNote } from './notes.js';
-import { initQzone } from './qzone.js';
+import { initQzone, ownPostsText } from './qzone.js';
 import { recordIncoming, recordOutgoing } from './qqInbox.js';
 import * as mcBot from './mcbot.js';
 import { bump as bumpConvStat } from './convStats.js';
@@ -1102,6 +1102,8 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
             const take = Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n)) : expectedHistoryCount();
             return historyContext(key, take) || '没有找到和这个人的历史聊天记录。';
         },
+        // 看自己发过的 QQ 空间说说（只有自己发的，不含别人的空间）
+        readQzone: (limit) => ownPostsText(limit),
         // 群公告：读当前群的公告（群里任何身份都能看；私聊/游戏里没有群公告）
         groupNotice: async () => {
             if (!groupId) return '这里不是群聊（私聊 / 游戏里），看不到群公告。';
