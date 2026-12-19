@@ -313,22 +313,23 @@ public class XiaonaPlugin extends JavaPlugin {
         return true;
     }
 
-    /** /xiaona license generate <天数> <数量> | revoke <卡密> | list */
+    /** /xiaona license generate <设备数量> <张数> | revoke <卡密> | list */
     private void onLicenseCommand(CommandSender sender, String[] args) {
         if (licenseStore == null) {
             sender.sendMessage("卡密存储未初始化。");
             return;
         }
         if (args.length < 2) {
-            sender.sendMessage("用法：/xiaona license <generate <天数> <数量>|revoke <卡密>|list>");
+            sender.sendMessage("用法：/xiaona license <generate <设备数量> <张数>|revoke <卡密>|list>（设备数量 -1 = 不限）");
             return;
         }
         String op = args[1].toLowerCase();
         if ("generate".equals(op)) {
-            int days = args.length >= 3 ? parseInt(args[2], 30) : 30;
+            int devLimit = args.length >= 3 ? parseInt(args[2], 1) : 1;
             int count = args.length >= 4 ? parseInt(args[3], 1) : 1;
-            List<String> codes = licenseStore.generate(days, count, "");
-            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（" + (days > 0 ? days + " 天" : "永久") + "）：");
+            List<String> codes = licenseStore.generate(devLimit, count, "");
+            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（每张可绑定 "
+                    + (devLimit < 0 ? "不限" : devLimit + " 台设备") + "）：");
             for (String c : codes) sender.sendMessage("  " + c);
             return;
         }
@@ -340,18 +341,19 @@ public class XiaonaPlugin extends JavaPlugin {
         if ("list".equals(op)) {
             int limit = args.length >= 3 ? parseInt(args[2], 200) : 200;
             List<Map<String, Object>> list = licenseStore.list(limit);
-            sender.sendMessage("[卡密] 共 " + licenseStore.size() + " 条（未激活 "
-                    + licenseStore.count(LicenseStore.STATUS_UNUSED) + " / 已激活 "
-                    + licenseStore.count(LicenseStore.STATUS_ACTIVE) + " / 已吊销 "
+            sender.sendMessage("[卡密] 共 " + licenseStore.size() + " 条（正常 "
+                    + licenseStore.count(LicenseStore.STATUS_OK) + " / 名额已满 "
+                    + licenseStore.fullCount() + " / 已吊销 "
                     + licenseStore.count(LicenseStore.STATUS_REVOKED) + "）");
             for (Map<String, Object> m : list) {
-                String dev = String.valueOf(m.get("device"));
-                sender.sendMessage("  " + m.get("id") + " · " + m.get("status") + " · " + m.get("expiresAt")
-                        + (dev.isEmpty() ? "" : " · 设备 " + dev));
+                String dev = String.valueOf(m.get("devices"));
+                sender.sendMessage("  " + m.get("id") + " · " + m.get("status")
+                        + " · 已用 " + m.get("used") + "/" + m.get("limit")
+                        + (dev.isEmpty() ? "" : " · " + dev));
             }
             return;
         }
-        sender.sendMessage("用法：/xiaona license <generate <天数> <数量>|revoke <卡密>|list>");
+        sender.sendMessage("用法：/xiaona license <generate <设备数量> <张数>|revoke <卡密>|list>（设备数量 -1 = 不限）");
     }
 
     private static int parseInt(String s, int def) {

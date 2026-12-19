@@ -10,7 +10,6 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -115,7 +114,8 @@ public class LicenseApi {
         out.put("valid", r.valid());
         out.put("message", r.message());
         out.put("status", r.status());
-        out.put("expiresAt", r.expiresAt() > 0 ? Instant.ofEpochMilli(r.expiresAt()).toString() : null);
+        out.put("limit", r.limit());   // -1 = 不限设备数
+        out.put("used", r.used());
         sendJson(ex, 200, out);
     }
 
