@@ -313,23 +313,23 @@ public class XiaonaPlugin extends JavaPlugin {
         return true;
     }
 
-    /** /xiaona license generate <设备数量> <张数> | revoke <卡密> | list */
+    /** /xiaona license generate <使用次数> <张数> | revoke <卡密> | list */
     private void onLicenseCommand(CommandSender sender, String[] args) {
         if (licenseStore == null) {
             sender.sendMessage("卡密存储未初始化。");
             return;
         }
         if (args.length < 2) {
-            sender.sendMessage("用法：/xiaona license <generate <设备数量> <张数>|revoke <卡密>|list>（设备数量 -1 = 不限）");
+            sender.sendMessage("用法：/xiaona license <generate <使用次数> <张数>|revoke <卡密>|list>（次数 -1 = 不限）");
             return;
         }
         String op = args[1].toLowerCase();
         if ("generate".equals(op)) {
-            int devLimit = args.length >= 3 ? parseInt(args[2], 1) : 1;
+            int times = args.length >= 3 ? parseInt(args[2], 1) : 1;
             int count = args.length >= 4 ? parseInt(args[3], 1) : 1;
-            List<String> codes = licenseStore.generate(devLimit, count, "");
-            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（每张可绑定 "
-                    + (devLimit < 0 ? "不限" : devLimit + " 台设备") + "）：");
+            List<String> codes = licenseStore.generate(times, count, "");
+            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（每张 "
+                    + (times < 0 ? "不限次数" : times + " 次使用") + "）：");
             for (String c : codes) sender.sendMessage("  " + c);
             return;
         }
@@ -342,18 +342,21 @@ public class XiaonaPlugin extends JavaPlugin {
             int limit = args.length >= 3 ? parseInt(args[2], 200) : 200;
             List<Map<String, Object>> list = licenseStore.list(limit);
             sender.sendMessage("[卡密] 共 " + licenseStore.size() + " 条（正常 "
-                    + licenseStore.count(LicenseStore.STATUS_OK) + " / 名额已满 "
-                    + licenseStore.fullCount() + " / 已吊销 "
+                    + licenseStore.count(LicenseStore.STATUS_OK) + " / 次数已用完 "
+                    + licenseStore.exhaustedCount() + " / 已吊销 "
                     + licenseStore.count(LicenseStore.STATUS_REVOKED) + "）");
             for (Map<String, Object> m : list) {
                 String dev = String.valueOf(m.get("devices"));
-                sender.sendMessage("  " + m.get("id") + " · " + m.get("status")
-                        + " · 已用 " + m.get("used") + "/" + m.get("limit")
+                Object total = m.get("total");
+                Object rem = m.get("remaining");
+                String times = (total instanceof Integer t && t < 0)
+                        ? "不限次数" : ("剩余 " + rem + "/" + total);
+                sender.sendMessage("  " + m.get("id") + " · " + m.get("status") + " · " + times
                         + (dev.isEmpty() ? "" : " · " + dev));
             }
             return;
         }
-        sender.sendMessage("用法：/xiaona license <generate <设备数量> <张数>|revoke <卡密>|list>（设备数量 -1 = 不限）");
+        sender.sendMessage("用法：/xiaona license <generate <使用次数> <张数>|revoke <卡密>|list>（次数 -1 = 不限）");
     }
 
     private static int parseInt(String s, int def) {

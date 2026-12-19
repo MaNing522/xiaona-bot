@@ -114,8 +114,8 @@ public class LicenseApi {
         out.put("valid", r.valid());
         out.put("message", r.message());
         out.put("status", r.status());
-        out.put("limit", r.limit());   // -1 = 不限设备数
-        out.put("used", r.used());
+        out.put("remaining", r.remaining());   // 剩余次数，-1 = 不限
+        out.put("total", r.total());           // 总次数，-1 = 不限
         sendJson(ex, 200, out);
     }
 

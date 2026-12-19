@@ -23,8 +23,8 @@ import java.util.Map;
 /**
  * 外部 App 卡密存储（文件版，落盘在 {@code data/licenses.json}）。
  *
- * <p>卡密按<b>数量</b>计：一张卡密可以绑定多少台设备，{@code -1} 表示不限。
- * 不再有到期时间，卡密失效只有「被吊销」和「设备名额用满」两种情况。
+ * <p>卡密按<b>使用次数</b>计：每次成功调用 acticate/verify 扣 1 次，
+ * {@code -1} 表示不限次数。
  *
  * <p>只存卡密的 SHA-256 哈希，明文只在生成时返回一次；卡密先做归一化
  * （去掉空格/连字符、转大写）再哈希，所以用户输入带不带连字符都能对上。
@@ -39,25 +39,26 @@ public class LicenseStore {
     private static final int GROUP_COUNT = 4;
     private static final Type MAP_TYPE = new TypeToken<LinkedHashMap<String, Entry>>() {}.getType();
 
-    /** 一台已绑定的设备 */
+    /** 一次使用记录（仅用于展示，不限制数量） */
     public static class Device {
         public String id = "";
-        public long activatedAt;
-        public long lastSeenAt;
+        public long firstUsedAt;
+        public long lastUsedAt;
     }
 
     /** 一条卡密记录（哈希为键，不保存明文） */
     public static class Entry {
         public String hash = "";
         public long createdAt;
-        public int limit = UNLIMITED;      // 可绑定设备数，-1 = 不限
+        public int total = 0;              // 总次数，-1 = 不限
+        public int used = 0;               // 已用次数
         public int status = STATUS_OK;     // 0 正常 / 2 已吊销
         public List<Device> devices = new ArrayList<>();
         public String note = "";
     }
 
     /** 接口返回结果 */
-    public record Result(boolean valid, String message, int limit, int used, int status) {}
+    public record Result(boolean valid, String message, int remaining, int total, int status) {}
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private final Path file;
@@ -109,10 +110,10 @@ public class LicenseStore {
     }
 
     // ---------- 生成 / 吊销 ----------
-    /** 批量生成卡密，返回明文列表（只在此刻可见）；limit ≤ -1 表示不限设备 */
-    public synchronized List<String> generate(int limit, int count, String note) {
+    /** 批量生成卡密，返回明文列表（只在此刻可见）；times ≤ -1 表示不限次数 */
+    public synchronized List<String> generate(int times, int count, String note) {
         int n = Math.max(1, Math.min(count, 1000));
-        int lim = limit < 0 ? UNLIMITED : limit;
+        int total = times < 0 ? UNLIMITED : times;
         long now = System.currentTimeMillis();
         List<String> plain = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
@@ -120,7 +121,8 @@ public class LicenseStore {
             Entry e = new Entry();
             e.hash = sha256(normalize(code));
             e.createdAt = now;
-            e.limit = lim;
+            e.total = total;
+            e.used = 0;
             e.status = STATUS_OK;
             e.note = note == null ? "" : note;
             codes.put(e.hash, e);
@@ -130,69 +132,63 @@ public class LicenseStore {
         return plain;
     }
 
-    /** 吊销：立即失效，已绑定的设备也全部解绑 */
+    /** 吊销：立即失效，剩余次数一并作废 */
     public synchronized boolean revoke(String code) {
         Entry e = lookup(code);
         if (e == null) return false;
         e.status = STATUS_REVOKED;
-        e.devices.clear();
         save();
         return true;
     }
 
     // ---------- App 调用 ----------
-    /** 激活：设备未绑定且还有名额就占一个；同一设备重复激活幂等成功 */
+    /** 激活：绑定并消耗 1 次使用机会 */
     public synchronized Result activate(String code, String deviceId) {
-        String dev = deviceId == null ? "" : deviceId.trim();
-        Entry e = lookup(code);
-        if (e == null) return new Result(false, "卡密不存在", 0, 0, -1);
-        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", e.limit, used(e), e.status);
-        long now = System.currentTimeMillis();
-        Device d = find(e, dev);
-        if (d != null) {
-            d.lastSeenAt = now;
-            save();
-            return new Result(true, "ok", e.limit, used(e), e.status);
-        }
-        if (e.limit >= 0 && e.devices.size() >= e.limit) {
-            return new Result(false, "已达设备数量上限", e.limit, used(e), e.status);
-        }
-        Device nd = new Device();
-        nd.id = dev;
-        nd.activatedAt = now;
-        nd.lastSeenAt = now;
-        e.devices.add(nd);
-        save();
-        return new Result(true, "ok", e.limit, used(e), e.status);
+        return consume(code, deviceId);
     }
 
-    /** 校验：只认已绑定过的设备，只刷新最近使用时间 */
+    /** 校验：每次使用消耗 1 次机会 */
     public synchronized Result verify(String code, String deviceId) {
-        String dev = deviceId == null ? "" : deviceId.trim();
-        Entry e = lookup(code);
-        if (e == null) return new Result(false, "卡密不存在", 0, 0, -1);
-        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", e.limit, used(e), e.status);
-        Device d = find(e, dev);
-        if (d == null) return new Result(false, "该设备未激活", e.limit, used(e), e.status);
-        d.lastSeenAt = System.currentTimeMillis();
-        save();
-        return new Result(true, "ok", e.limit, used(e), e.status);
+        return consume(code, deviceId);
     }
 
-    /** 解绑：只有当前绑定的设备自己能解绑，解绑后释放一个名额 */
+    /** 解绑设备：不消耗次数，只清掉该设备的记录 */
     public synchronized Result deactivate(String code, String deviceId) {
         String dev = deviceId == null ? "" : deviceId.trim();
         Entry e = lookup(code);
         if (e == null) return new Result(false, "卡密不存在", 0, 0, -1);
-        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", e.limit, used(e), e.status);
-        boolean removed = e.devices.removeIf(d -> d != null && dev.equals(d.id));
-        if (!removed) return new Result(false, "设备不匹配", e.limit, used(e), e.status);
+        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", remaining(e), e.total, e.status);
+        if (e.devices != null) e.devices.removeIf(d -> d != null && dev.equals(d.id));
         save();
-        return new Result(true, "ok", e.limit, used(e), e.status);
+        return new Result(true, "ok", remaining(e), e.total, e.status);
+    }
+
+    private Result consume(String code, String deviceId) {
+        String dev = deviceId == null ? "" : deviceId.trim();
+        Entry e = lookup(code);
+        if (e == null) return new Result(false, "卡密不存在", 0, 0, -1);
+        if (e.status == STATUS_REVOKED) return new Result(false, "卡密已被吊销", remaining(e), e.total, e.status);
+        if (e.total >= 0 && e.used >= e.total) {
+            return new Result(false, "使用次数已用完", 0, e.total, e.status);
+        }
+        long now = System.currentTimeMillis();
+        e.used++;
+        if (!dev.isEmpty()) {
+            Device d = find(e, dev);
+            if (d == null) {
+                d = new Device();
+                d.id = dev;
+                d.firstUsedAt = now;
+                e.devices.add(d);
+            }
+            d.lastUsedAt = now;
+        }
+        save();
+        return new Result(true, "ok", remaining(e), e.total, e.status);
     }
 
     // ---------- 管理命令用 ----------
-    /** 列表：哈希前 8 位、状态、已用/上限、已绑设备前缀 */
+    /** 列表：哈希前 8 位、状态、剩余/总次数、用过的设备前缀 */
     public synchronized List<Map<String, Object>> list(int limit) {
         List<Map<String, Object>> out = new ArrayList<>();
         int max = limit <= 0 ? 200 : Math.min(limit, 1000);
@@ -201,8 +197,8 @@ public class LicenseStore {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", e.hash == null ? "" : e.hash.substring(0, Math.min(8, e.hash.length())));
             m.put("status", statusName(e.status));
-            m.put("limit", e.limit < 0 ? "不限" : String.valueOf(e.limit));
-            m.put("used", used(e));
+            m.put("remaining", remaining(e));
+            m.put("total", e.total);
             m.put("devices", deviceBrief(e));
             out.add(m);
         }
@@ -215,11 +211,11 @@ public class LicenseStore {
         return n;
     }
 
-    /** 名额已用满（不含不限与吊销）的卡密数量 */
-    public synchronized int fullCount() {
+    /** 次数已用完（不含不限与吊销）的卡密数量 */
+    public synchronized int exhaustedCount() {
         int n = 0;
         for (Entry e : codes.values()) {
-            if (e.status == STATUS_OK && e.limit >= 0 && e.devices.size() >= e.limit) n++;
+            if (e.status == STATUS_OK && e.total >= 0 && e.used >= e.total) n++;
         }
         return n;
     }
@@ -234,8 +230,10 @@ public class LicenseStore {
         return codes.get(sha256(normalize(code)));
     }
 
-    private static int used(Entry e) {
-        return e.devices == null ? 0 : e.devices.size();
+    /** 剩余次数；-1 = 不限 */
+    private static int remaining(Entry e) {
+        if (e.total < 0) return UNLIMITED;
+        return Math.max(0, e.total - e.used);
     }
 
     private static Device find(Entry e, String dev) {
