@@ -11,6 +11,8 @@ import {
   removeMemory,
   clearMemory,
   memoryContext,
+  memoryFacts,
+  historyMessages,
   historyContext,
   recentChatLines,
   searchMemory,
@@ -301,6 +303,38 @@ describe('memoryContext 自动带上最近对话 / historyContext（供 read_his
     expect(ctx).toContain('【长期记忆】');
     expect(ctx).toContain('【最近对话】');
     expect(ctx).toContain('上次说的那件事');
+  });
+
+  it('historyMessages 把最近对话转成真正的 user/assistant 消息，并带发言人和场景', () => {
+    initMemory(dir);
+    recordMessage('u:10001', 'user', '晚上吃啥', { name: '小明', qq: '10001', scene: 'g:123' });
+    recordMessage('u:10001', 'ai', '火锅！', { scene: 'g:123' });
+    recordMessage('u:10001', 'user', '好', { name: '小明', qq: '10001', scene: 'g:123' });
+    expect(historyMessages('u:10001')).toEqual([
+      { role: 'user', content: '[群123]小明: 晚上吃啥' },
+      { role: 'assistant', content: '火锅！' },
+      { role: 'user', content: '[群123]小明: 好' },
+    ]);
+  });
+
+  it('相邻同角色消息会合并，避免连续两条 user', () => {
+    initMemory(dir);
+    recordMessage('u:10001', 'user', '一', { name: '小明', qq: '10001', scene: 'p:10001' });
+    recordMessage('u:10001', 'user', '二', { name: '小明', qq: '10001', scene: 'p:10001' });
+    const turns = historyMessages('u:10001');
+    expect(turns).toHaveLength(1);
+    expect(turns[0].role).toBe('user');
+    expect(turns[0].content).toContain('一');
+    expect(turns[0].content).toContain('二');
+  });
+
+  it('memoryFacts 只给长期记忆/摘要，不带最近对话', () => {
+    initMemory(dir);
+    addMemory('u:10001', '他喜欢猫');
+    recordMessage('u:10001', 'user', '刚才那句', { name: '小明', qq: '10001', scene: 'p:10001' });
+    const facts = memoryFacts('u:10001');
+    expect(facts).toContain('他喜欢猫');
+    expect(facts).not.toContain('刚才那句');
   });
 
   it('historyContext 只给最近对话，并按条数截断', () => {

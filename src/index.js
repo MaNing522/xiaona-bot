@@ -21,7 +21,7 @@ import { queryServer, formatServer } from './mc.js';
 import { startWebUI, setOwnerNotifier, setTrialChat, setTrialReset, getWebuiPort } from './webui.js';
 import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverOn, setSendMsg, setTakeoverMode } from './state.js';
 import { handleScheduler, initScheduler } from './scheduler.js';
-import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryContext, historyContext, recordMessage, searchMemory, pruneExpired } from './memory.js';
+import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryFacts, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
@@ -778,7 +778,8 @@ function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
  *
  * @param {object}  o
  * @param {string}  o.metaLine   注入的元数据 + 消息内容
- * @param {string} [o.memory]    已知记忆
+ * @param {string} [o.memory]    已知记忆（长期记忆 / 摘要）
+ * @param {Array}  [o.recentTurns] 最近对话，作为真实的 user/assistant 消息放在本轮前面
  * @param {string} [o.role]      提问者身份 guest|authorized|admin|master|owner
  * @param {boolean}[o.allowSkip] 是否判断"这条不是叫我"从而不回复（从严）
  * @param {boolean}[o.allowSearch] 是否开放联网搜索工具
@@ -789,7 +790,7 @@ function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
  * @param {Array}  [o.extraUserMessages] 本轮已合并的其他用户消息（同一个人连发的几条）
  * @returns {Promise<{reply:string, wantVoice:boolean, skip:boolean}>}
  */
-async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [] }) {
+async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [] }) {
     const caps = { plan: isPlanAvailable() };
     let tools = toolsForRole(role, caps);
     if (!allowSearch) tools = tools.filter((t) => t.function.name !== 'web_search');
@@ -806,6 +807,8 @@ async function aiReply({ metaLine, memory = '', role = 'guest', allowSkip = fals
     ].filter(Boolean).join('\n\n');
     const messages = [
         ...(sys ? [{ role: 'system', content: sys }] : []),
+        // 最近对话以真实消息的形式放在当前这句前面，模型才会真的"接着上一句"聊
+        ...(Array.isArray(recentTurns) ? recentTurns : []),
         { role: 'user', content: metaLine },
         ...(Array.isArray(extraUserMessages) ? extraUserMessages : []),
     ];
@@ -3162,7 +3165,8 @@ async function onPoke(event) {
         const memKey = memoryKeyOf(event, meta.name);
         const r = await aiReply({
             metaLine: `[当前对话:${gid ? '群聊' : '私信'}|对话ID:${gid || uid}][名称:${meta.name}| QQ:${uid}|身份:${tier.name}|好感度:${perm.getFavor(uid)}%|群头衔:${meta.title}]消息内容:[ （${meta.name} 戳了你一下，没说话）]`,
-            memory: memoryContext(memKey),
+            memory: memoryFacts(memKey),
+            recentTurns: historyMessages(memKey),
             role,
             allowSearch: false,
             allowVoice: false,
@@ -3862,7 +3866,9 @@ async function prepareAiJob(job) {
         metaLine,
         memKey,
         memScene: memorySceneOf(event),
-        mem: memoryContext(memKey),
+        // 长期记忆/摘要进系统提示；最近对话作为真正的上下文消息给模型（更不容易“断片”）
+        mem: memoryFacts(memKey),
+        turns: historyMessages(memKey),
         // 本条消息里的图片：交给 AI 自主决定是否调用 analyze_image 识别
         imgs: imageSegmentsOf(event.message),
     };
@@ -3947,8 +3953,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
         }
         if (!prepared.length) return;
         // 日志直接标出这轮有没有带上最近对话，排查“丢上下文”时一眼能看出来
-        const hadHistory = prepared[0].mem.includes('【最近对话】');
-        logger.info(`🤖 AI 决策中...${hadHistory ? '（已注入最近对话）' : '（无最近对话）'}`);
+        const turns = Array.isArray(prepared[0].turns) ? prepared[0].turns : [];
+        logger.info(`🤖 AI 决策中...${turns.length ? `（已带上最近 ${turns.length} 条对话）` : '（无最近对话）'}`);
 
         const imgs = prepared.flatMap((p) => p.imgs);
         // 统计：这一轮确实把消息交给了 AI，记一次「唤起」
@@ -3960,6 +3966,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
         const result = await aiReply({
             metaLine: prepared[0].metaLine,
             memory: prepared[0].mem,
+            recentTurns: prepared[0].turns,
             role: perm.role(String(first.event.user_id)),
             allowSkip,
             allowSearch: searchEnabled(),
@@ -4168,7 +4175,8 @@ async function askAiFromMcInner(key, player, text, isPrivate) {
     const mcMemKey = mcQq ? 'u:' + mcQq : 'n:' + player;
     const mcScene = 'mc:' + player;
     // 先取上下文再记这句：历史里放之前的对话，本轮这句只作为 user 消息出现一次，别重复
-    const mem = memoryContext(mcMemKey);
+    const mem = memoryFacts(mcMemKey);
+    const turns = historyMessages(mcMemKey);
     recordMessage(mcMemKey, 'user', text, { name: player, qq: mcQq || '', scene: mcScene });
 
     // 游戏玩家没有 QQ 号，用玩家名当 user（同样是稳定的"同一个人"标识，照样能吃到缓存隔离）
@@ -4176,6 +4184,7 @@ async function askAiFromMcInner(key, player, text, isPrivate) {
     const result = await aiReply({
         metaLine,
         memory: mem,
+        recentTurns: turns,
         role: mcRole,
         allowSkip: false,
         allowSearch: searchEnabled(),
@@ -4235,11 +4244,9 @@ export function resetTrialChat(clientId) {
     trialSessions.delete('guest:' + String(clientId));
 }
 
-/** 把内存历史拼成注入 AI 的上下文（最多 50 条，全量） */
-function trialMemoryContext(history, who) {
-    if (!history.length) return '';
-    return '【最近对话】（下面每条开头的名字就是说话的人，不是每句都在跟你说话）\n'
-        + history.map((m) => `${m.role === 'ai' ? '小钠' : who.name}: ${m.text}`).join('\n');
+/** 把内存历史转成真正的对话消息（最多 50 条），和 QQ 正式聊天一样让模型“接着上一句” */
+function trialHistoryMessages(history) {
+    return history.map((m) => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
 }
 
 /** 试用会话里的 # 命令：按当前身份执行（登录后是所有者），返回 null 表示不是命令 */
@@ -4291,15 +4298,16 @@ async function runTrialChat(clientId, text, opts) {
         return { reply: cmdReply };
     }
 
-    // 上下文只带「本轮之前」的历史（本轮这句由 metaLine 提供，避免重复）
-    const memory = trialMemoryContext(sess.history, who);
+    // 上下文只带「本轮之前」的历史（本轮这句由 metaLine 提供，避免重复）；
+    // 以真实消息的形式给模型，而不是一段记忆文本，连续几句才接得上
+    const recentTurns = trialHistoryMessages(sess.history);
     const metaLine = `[当前对话:私信|对话ID:${who.key}][名称:${who.name}| QQ:${who.qq || '-'}|身份:${tierName}|好感度:${who.favor}%|群头衔:-|msgId:0|时间:${mcTimeStr()}]`
         + `消息内容:[ ${who.name}: ${input} ]`;
     // sing 工具在试用里也能用：把要唱的内容收起来，本轮结束后合成语音返回网页播放
     const voiceLines = [];
     const result = await aiReply({
         metaLine,
-        memory,
+        recentTurns,
         role: who.role,          // 登录后：所有者；登录前：普通用户
         allowSkip: false,
         allowSearch: searchEnabled(),

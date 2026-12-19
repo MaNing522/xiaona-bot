@@ -330,29 +330,71 @@ export function searchMemory(key, kw) {
 /** 「最近对话」的抬头说明（几个入口共用一份，别各写各的） */
 const HISTORY_TAIL = '（按人记录，方括号里是当时所在的群 / 私聊；每条开头的名字就是说话的人，不是每句都在跟你说话）\n';
 
-export function memoryContext(key, limit) {
-  const k = String(key);
+function takeCount(limit) {
   const n = Number(limit);
-  const take = Number.isFinite(n) && n > 0 ? Math.round(n) : CFG.contextRecent;
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : CFG.contextRecent;
+}
+
+/** 只取长期记忆 + 对话摘要（不含最近对话），给系统提示用 */
+export function memoryFacts(key) {
+  const k = String(key);
   const lt = db.prepare('SELECT text FROM memory WHERE conv_key = ? ORDER BY rowid').all(k);
   const sum = db
     .prepare('SELECT text FROM summary WHERE conv_key = ? ORDER BY id DESC LIMIT 3')
     .all(k)
     .reverse();
+  const parts = [];
+  if (lt.length) parts.push('【长期记忆】\n' + lt.map((m) => `- ${m.text}`).join('\n'));
+  if (sum.length) parts.push('【对话摘要】\n' + sum.map((m) => `- ${m.text}`).join('\n'));
+  return parts.join('\n');
+}
+
+export function memoryContext(key, limit) {
+  const k = String(key);
+  const facts = memoryFacts(key);
   const last = db
     .prepare(
       'SELECT role, content, name, qq, is_bot, scene FROM messages WHERE conv_key = ? ORDER BY id DESC LIMIT ?',
     )
-    .all(k, Math.max(1, take))
+    .all(k, Math.max(1, takeCount(limit)))
     .reverse();
-
-  if (!lt.length && !sum.length && !last.length) return '';
-
+  if (!facts && !last.length) return '';
   const parts = [];
-  if (lt.length) parts.push('【长期记忆】\n' + lt.map((m) => `- ${m.text}`).join('\n'));
-  if (sum.length) parts.push('【对话摘要】\n' + sum.map((m) => `- ${m.text}`).join('\n'));
+  if (facts) parts.push(facts);
   if (last.length) parts.push('【最近对话】' + HISTORY_TAIL + last.map((m) => lineOf(m)).join('\n'));
   return parts.join('\n');
+}
+
+/**
+ * 把最近对话转成**真正的对话消息**（user / assistant），而不是塞在系统提示里。
+ * 模型对"前面真有这几句对话"的注意力远高于一段【最近对话】文本，
+ * 所以连续聊、接着上一句说时用这个；长期记忆/摘要仍走 memoryFacts。
+ * 相邻同角色的消息会合并，避免部分服务商不接受连续两条 user。
+ * @param {string} key 人的记忆键
+ * @param {number} [limit] 取多少条（默认 contextRecent）
+ * @returns {Array<{role:'user'|'assistant',content:string}>}
+ */
+export function historyMessages(key, limit) {
+  const rows = db
+    .prepare(
+      'SELECT role, content, name, qq, is_bot, scene FROM messages WHERE conv_key = ? ORDER BY id DESC LIMIT ?',
+    )
+    .all(String(key), Math.max(1, takeCount(limit)))
+    .reverse();
+  const out = [];
+  for (const m of rows) {
+    if (!m.content) continue;
+    const role = m.role === 'ai' ? 'assistant' : m.role === 'system' ? 'system' : 'user';
+    if (role === 'system') continue;
+    // 用户消息带上"谁说的 + 当时在哪"，群聊里才分得清；AI 消息就是它自己说过的话
+    const content = role === 'user'
+      ? `${sceneTag(m.scene)}${m.name ? `${m.name}: ` : ''}${m.content}`
+      : m.content;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content += '\n' + content;
+    else out.push({ role, content });
+  }
+  return out;
 }
 
 /**
