@@ -32,6 +32,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -161,6 +162,14 @@ public final class LoginLobby extends JavaPlugin implements Listener {
                 Component.text("右键或点击本物品进入主服", NamedTextColor.GRAY)));
         star.setItemMeta(starMeta);
         p.getInventory().setItem(2, star);
+
+        // 大厅纪念品：末地烛 + 锋利 255（只作装饰，附魔对末地烛不改变伤害）
+        ItemStack rod = new ItemStack(Material.END_ROD);
+        ItemMeta rodMeta = rod.getItemMeta();
+        rodMeta.displayName(Component.text("大厅末地烛", NamedTextColor.LIGHT_PURPLE));
+        rodMeta.addEnchant(Enchantment.SHARPNESS, 255, true);
+        rod.setItemMeta(rodMeta);
+        p.getInventory().setItem(0, rod);
 
         ItemStack map = createDonateMap();
         p.getInventory().setItem(6, map);
@@ -353,6 +362,11 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             if (e.getAction() == Action.RIGHT_CLICK_AIR || e.getAction() == Action.RIGHT_CLICK_BLOCK) {
                 enterGame(p);
             }
+            return;
+        }
+        // 大厅里禁止用其他物品（末地烛、地图）交互，避免在虚空平台放方块
+        if (e.getAction() == Action.RIGHT_CLICK_BLOCK || e.getAction() == Action.RIGHT_CLICK_AIR) {
+            e.setCancelled(true);
         }
     }
 

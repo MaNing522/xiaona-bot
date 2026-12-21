@@ -1,5 +1,5 @@
 name: LoginLobby
-version: '1.0.1'
+version: '1.0.3'
 main: com.xiaona.lobby.LoginLobby
 api-version: '1.21'
 depend: [PluxLogin]

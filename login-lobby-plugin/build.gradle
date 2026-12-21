@@ -1,6 +1,6 @@
 plugins { id 'java' }
 group = 'com.xiaona'
-version = '1.0.0'
+version = '1.0.3'
 repositories {
     maven { url = 'https://maven.aliyun.com/repository/public/' }
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
