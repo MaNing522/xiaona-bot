@@ -1,9 +1,15 @@
 name: Xiaona
-version: '3.2.8'
+version: '3.2.9'
 main: com.xiaona.folia.XiaonaPlugin
 api-version: '1.21'
 description: 小钠桥 - MC 服务器侧的 QQ 互联桥（Paper/Leaves）
 author: xiaona
+# 这些只是联动对象：装了才启用对应模块，没装只记「跳过」，不影响插件本身启动
+softdepend:
+  - PluxLogin
+  - HuskHomes
+  - Plan
+  - Paradigm
 commands:
   xn:
     description: 私聊小钠

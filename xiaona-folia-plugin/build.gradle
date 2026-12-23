@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.xiaona'
-version = '3.2.8'
+version = '3.2.9'
 
 repositories {
     mavenCentral()

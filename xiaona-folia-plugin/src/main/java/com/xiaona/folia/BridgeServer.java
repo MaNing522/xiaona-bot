@@ -241,8 +241,16 @@ public class BridgeServer {
     }
 
     // ---------- PluxLogin ----------
+    /** PluxLogin 未安装/未启用时，这一组接口整体不可用（404），不再返回半成品结果。 */
+    private boolean pluxReady(HttpExchange ex) throws IOException {
+        if (PluxHook.init()) return true;
+        sendJson(ex, 404, Map.of("ok", false, "error", "PluxLogin 未安装或未启用，该模块已跳过"));
+        return false;
+    }
+
     /** GET /bridge/plux/account?name=玩家 —— 是否注册、绑定的 QQ / 邮箱 / 2FA */
     private void handlePluxAccount(HttpExchange ex, String body) throws IOException {
+        if (!pluxReady(ex)) return;
         String name = "";
         String q = ex.getRequestURI().getRawQuery();
         if (q != null) {
@@ -265,6 +273,7 @@ public class BridgeServer {
 
     /** POST /bridge/plux/password {name, oldPassword, newPassword, allowRegister} */
     private void handlePluxPassword(HttpExchange ex, String body) throws IOException {
+        if (!pluxReady(ex)) return;
         JsonObject req = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
         String name = opt(req, "name");
         String oldPwd = opt(req, "oldPassword");
@@ -284,6 +293,7 @@ public class BridgeServer {
 
     /** POST /bridge/plux/qq {name, qq} —— 小钠绑定变化时把 QQ 写进 PluxLogin（qq 为空 = 解绑） */
     private void handlePluxQQ(HttpExchange ex, String body) throws IOException {
+        if (!pluxReady(ex)) return;
         JsonObject req = JsonParser.parseString(body == null || body.isBlank() ? "{}" : body).getAsJsonObject();
         String name = opt(req, "name");
         String qq = opt(req, "qq");

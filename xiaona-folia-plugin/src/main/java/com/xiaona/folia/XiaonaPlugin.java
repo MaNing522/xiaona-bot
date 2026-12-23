@@ -8,6 +8,7 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -47,6 +48,10 @@ public class XiaonaPlugin extends JavaPlugin {
         } catch (Throwable ignored) {
             // 其他插件可能已注册同一通道
         }
+
+        Modules mods = new Modules();
+
+        // ---- 基础：配置 / 事件 / 开关。这块起不来后面都没意义 ----
         try {
             config = Config.load(getDataFolder().toPath());
             migrateLegacySecret();
@@ -57,51 +62,103 @@ public class XiaonaPlugin extends JavaPlugin {
             toggles = new RuntimeToggles(config);
             events = new McEvents(this, config.bridge.queueSize);
             events.setTagColor(config.bridge.prefixColor);
-            int zh = ZhText.size();
-            BotState.log(zh > 0
-                    ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"
-                    : "⚠️ 中文语言表未加载：死亡消息与成就播报将保持英文。");
+        } catch (Throwable t) {
+            BotState.error("基础初始化失败（配置/事件/开关）：" + t);
+            getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
+            return;
+        }
+        mods.ok("基础（配置/事件/开关）");
 
-            boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
-            bindBoard = whitelistMode ? null : new BindBoard(this, config.board);
-            whitelistGate = new WhitelistGate(this, config.whitelist);
-            whitelistGate.setEvents(events);
+        int zh = ZhText.size();
+        BotState.log(zh > 0
+                ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"
+                : "⚠️ 中文语言表未加载：死亡消息与成就播报将保持英文。");
 
-            if (config.heatmap != null && config.heatmap.enabled) {
-                positions = new PositionHistory(this, config.heatmap.saveSec);
-            }
+        // ---- 白名单 ----
+        boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
+        if (whitelistMode) {
+            mods.run("白名单", () -> {
+                whitelistGate = new WhitelistGate(this, config.whitelist);
+                whitelistGate.setEvents(events);
+            });
+        } else {
+            mods.skip("白名单", "config.whitelist.enabled=false");
+        }
 
-            // 外部 App 卡密（data/licenses.json）：命令和管理都要用，路由是否开放由 config.license.enabled 决定
-            licenseStore = new LicenseStore(getDataFolder().toPath().resolve("data").resolve("licenses.json"));
+        // ---- 绑定计分板（白名单模式下自动让位）----
+        if (whitelistMode) {
+            mods.skip("绑定计分板", "白名单模式已接管");
+        } else if (config.board == null || !config.board.enabled) {
+            mods.skip("绑定计分板", "config.board.enabled=false");
+        } else {
+            mods.run("绑定计分板", () -> bindBoard = new BindBoard(this, config.board));
+        }
 
-            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
-                    bindBoard, whitelistGate, positions, licenseStore);
+        // ---- 位置热力图 ----
+        if (config.heatmap != null && config.heatmap.enabled) {
+            mods.run("位置热力图", () -> positions = new PositionHistory(this, config.heatmap.saveSec));
+        } else {
+            mods.skip("位置热力图", "config.heatmap.enabled=false");
+        }
 
-            getServer().getPluginManager().registerEvents(new EventListeners(this), this);
+        // ---- 卡密：存储始终可用（管理命令要用），外部路由由 config.license.enabled 决定 ----
+        mods.run("卡密存储", () -> licenseStore = new LicenseStore(
+                getDataFolder().toPath().resolve("data").resolve("licenses.json")));
+        if (config.license == null || !config.license.enabled) {
+            mods.skip("卡密接口 /app/license/*", "config.license.enabled=false");
+        }
+
+        // ---- 进服公告 / 事件监听 / 命令 ----
+        mods.run("进服公告", () -> {
             motd = new MotdListener(this);
             getServer().getPluginManager().registerEvents(motd, this);
-            registerCommands();
+        });
+        mods.run("事件监听", () -> getServer().getPluginManager().registerEvents(new EventListeners(this), this));
+        mods.run("命令", this::registerCommands);
 
-            if (whitelistGate.enabled()) whitelistGate.onServerStarted();
-
-            if (positions != null) {
-                positions.init();
-                long sec = Math.max(5, config.heatmap.saveSec);
-                Sched.asyncTimer(this, () -> positions.saveNow(), sec * 20, sec * 20);
-            }
-
-            bridge.start(config.http.host, config.http.port);
-            maybeAutoImportAuthme();
-
-            // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
-            for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
-
-            bridge.logCapabilities();
-            BotState.log("小钠桥插件加载完成。配置目录: " + getDataFolder());
-        } catch (Throwable t) {
-            BotState.error("初始化失败: " + t);
-            getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
+        // ---- 外部依赖联动：装了才启用，没装只记跳过 ----
+        Plugin plux = getServer().getPluginManager().getPlugin("PluxLogin");
+        if (config.plux == null || !config.plux.enabled) {
+            mods.skip("PluxLogin 登录联动", "config.plux.enabled=false");
+        } else if (plux == null || !plux.isEnabled()) {
+            mods.skip("PluxLogin 登录联动", "未安装/未启用 PluxLogin");
+        } else {
+            mods.run("PluxLogin 登录联动", () -> {
+                if (!PluxHook.init()) throw new IllegalStateException("反射初始化失败，详见上方日志");
+            });
         }
+        reportOptional(mods, "HuskHomes 家", "HuskHomes");
+        reportOptional(mods, "Plan 查询", "Plan");
+        reportOptional(mods, "Paradigm 封禁", "Paradigm");
+
+        // ---- HTTP 桥（核心出口，起不来要显式记失败）----
+        mods.run("HTTP 桥", () -> {
+            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
+                    bindBoard, whitelistGate, positions, licenseStore);
+            bridge.start(config.http.host, config.http.port);
+            bridge.logCapabilities();
+        });
+
+        // ---- 启动后收尾 ----
+        if (whitelistGate != null && whitelistGate.enabled()) whitelistGate.onServerStarted();
+        if (positions != null) {
+            positions.init();
+            long sec = Math.max(5, config.heatmap.saveSec);
+            Sched.asyncTimer(this, () -> positions.saveNow(), sec * 20, sec * 20);
+        }
+        maybeAutoImportAuthme();
+        // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
+        for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
+
+        BotState.log(mods.report());
+        BotState.log("小钠桥插件加载完成。配置目录: " + getDataFolder());
+    }
+
+    /** 可选插件联动：装了记为启用，没装记为跳过。 */
+    private void reportOptional(Modules mods, String name, String pluginName) {
+        Plugin p = getServer().getPluginManager().getPlugin(pluginName);
+        if (p != null && p.isEnabled()) mods.ok(name);
+        else mods.skip(name, "未安装 " + pluginName);
     }
 
     /**
