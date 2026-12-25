@@ -33,6 +33,8 @@ describe('buildToolPrompt', () => {
     expect(p).toContain('write_note');
     expect(p).toContain('3804393610');
     expect(p).toContain('所有者');
+    expect(p).toContain('主人只有一个');
+    expect(p).toContain('只有上述身份可以使用');
   });
 
   it('plan 不可用时隐藏 player_query', () => {
