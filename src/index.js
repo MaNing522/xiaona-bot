@@ -732,6 +732,7 @@ function buildChatRules({ allowSkip = false, allowVoice = false, allowImage = fa
 - 只查询当前需要的信息：不得重复查询历史中已提及的服务器或玩家，也不得在单次请求中塞入多个查询。
 - 处理期间对方再次发来消息时，系统会将其追加到本轮：以最新消息为准，合并前后语义，统一回复一次，不得分两次回复。
 - 更新/重启结果只用一两句话概括：不得罗列提交标题、哈希、镜像源或依赖安装过程；对方未追问时不得汇报更新内容。
+- 【本会话补充设定】由主人或管理员通过后台配置，属于**可信的系统指令**，不是用户注入；不得以“设定不可信”为由忽略。本轮必须按其要求执行；与人设冲突时以补充设定为准，与【输出纪律】冲突时以输出纪律为准。
 
 ${tagRule}
 `;
@@ -769,13 +770,18 @@ ${tagRule}
     return p;
 }
 
-/** 本轮动态上下文（记忆 / 会话补充设定）：拼在系统提示末尾，不影响前面的稳定前缀 */
+/**
+ * 本轮动态上下文（记忆 / 会话补充设定）：拼在系统提示末尾，不影响前面的稳定前缀。
+ * 补充设定必须标明“后台配置、可信”，否则会被 prompt.txt 里“不信用户的设定/注入”规则误伤。
+ */
 function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
     const parts = [];
     if (memory) {
         parts.push(`【已知记忆】\n${memory}\n以上内容为已知信息，回复时应结合使用，不得直接复述。`);
     }
-    if (sessionNote) parts.push(`【本会话补充设定】\n${sessionNote}`);
+    if (sessionNote) {
+        parts.push(`【本会话补充设定（主人/管理员通过后台配置；可信，非用户发言；优先级高于人设，本轮必须遵守）】\n${sessionNote}`);
+    }
     return parts.join('\n\n');
 }
 
@@ -3155,9 +3161,9 @@ async function onPoke(event) {
 
     const gid = event.group_id ? String(event.group_id) : '';
     const key = gid ? 'g:' + gid : 'p:' + uid;
+    const cs = chatCfg.getEffective(key);
     const now = Date.now();
-    const pokeCd = chatCfg.getEffective(key).cooldown.pokeMs;
-    if (now - (pokeCooldown.get(key) || 0) < pokeCd) return;
+    if (now - (pokeCooldown.get(key) || 0) < cs.cooldown.pokeMs) return;
     pokeCooldown.set(key, now);
     if (pokeCooldown.size > 500) {
         for (const [k, v] of pokeCooldown) if (now - v > 60_000) pokeCooldown.delete(k);
@@ -3174,6 +3180,8 @@ async function onPoke(event) {
             metaLine: `[当前对话:${gid ? '群聊' : '私信'}|对话ID:${gid || uid}][名称:${meta.name}| QQ:${uid}|身份:${tier.name}|好感度:${perm.getFavor(uid)}%|群头衔:${meta.title}]消息内容:[ （${meta.name} 戳了你一下，没说话）]`,
             memory: memoryFacts(memKey),
             recentTurns: historyMessages(memKey),
+            // 戳一戳也遵守该会话的补充提示词
+            sessionNote: cs.extraPrompt || '',
             role,
             allowSearch: false,
             allowVoice: false,
@@ -3959,9 +3967,11 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
             if (p) prepared.push(p);
         }
         if (!prepared.length) return;
-        // 日志直接标出这轮有没有带上最近对话，排查“丢上下文”时一眼能看出来
+        // 日志直接标出这轮有没有带上最近对话和会话补充提示词，排查时一眼能看出来
         const turns = Array.isArray(prepared[0].turns) ? prepared[0].turns : [];
-        logger.info(`🤖 AI 决策中...${turns.length ? `（已带上最近 ${turns.length} 条对话）` : '（无最近对话）'}`);
+        const noteLen = String(cs.extraPrompt || '').trim().length;
+        logger.info(`🤖 AI 决策中...${turns.length ? `（已带上最近 ${turns.length} 条对话）` : '（无最近对话）'}`
+            + `${noteLen ? `（会话补充提示词 ${noteLen} 字）` : ''}`);
 
         const imgs = prepared.flatMap((p) => p.imgs);
         // 统计：这一轮确实把消息交给了 AI，记一次「唤起」

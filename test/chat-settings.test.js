@@ -34,6 +34,21 @@ describe('进出群提醒（会话级覆盖）', () => {
   });
 });
 
+describe('补充提示词（会话级覆盖）', () => {
+  it('只对设置的会话生效，其他会话仍用全局', () => {
+    set('g:123456789', { extraPrompt: '每句结尾加一句喵' });
+    expect(getEffective('g:123456789').extraPrompt).toBe('每句结尾加一句喵');
+    expect(getEffective('p:987654321').extraPrompt).toBe('');
+  });
+
+  it('保存时会去掉首尾空白，置空后回退全局', () => {
+    set('g:123456789', { extraPrompt: '  临时设定  ' });
+    expect(getEffective('g:123456789').extraPrompt).toBe('临时设定');
+    set('g:123456789', { extraPrompt: '' });
+    expect(getEffective('g:123456789').extraPrompt).toBe('');
+  });
+});
+
 describe('贴吧模式（会话级开关）', () => {
   it('默认关闭，且可按会话单独开启/关闭', () => {
     expect(getEffective('g:123456789').tieba).toBe(false);
