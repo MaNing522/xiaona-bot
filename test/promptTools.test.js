@@ -35,6 +35,8 @@ describe('buildToolPrompt', () => {
     expect(p).toContain('所有者');
     expect(p).toContain('主人只有一个');
     expect(p).toContain('只有上述身份可以使用');
+    expect(p).toContain('不得否认主人存在');
+    expect(p).toContain('不知道');
   });
 
   it('plan 不可用时隐藏 player_query', () => {
