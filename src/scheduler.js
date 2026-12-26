@@ -112,7 +112,7 @@ export async function handleScheduler(event, cmd, arg, r) {
     schTasks.push(task);
     schSave();
     const when = t.repeatDaily ? '每天 ' + new Date(t.runAt).toTimeString().slice(0, 5) : new Date(t.runAt).toLocaleString('zh-CN', { hour12: false });
-    return sendReply(event, `⏰ 已设置提醒（${when}）：${rest}`);
+    return sendReply(event, `已设置提醒（${when}）：${rest}`);
   }
 
   // 定时禁言 / 定时解禁
@@ -128,7 +128,7 @@ export async function handleScheduler(event, cmd, arg, r) {
     const task = { id: 'T' + (schSeq++), type: 'unmute', runAt: t.runAt, repeatDaily: t.repeatDaily, group_id: gid, user_id: target };
     schTasks.push(task);
     schSave();
-    return sendReply(event, `⏰ 已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 解禁。`);
+    return sendReply(event, `已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 解禁。`);
   }
 
   // 定时禁言：优先时间段模式（HH:MM-HH:MM，每天重复，到点禁言、结束自动解禁）
@@ -142,7 +142,7 @@ export async function handleScheduler(event, cmd, arg, r) {
     const task = { id: 'T' + (schSeq++), type: 'muteWindow', group_id: gid, user_id: target, startH, startM, endH, endM, lastDate: '' };
     schTasks.push(task);
     schSave();
-    return sendReply(event, `⏰ 已设置定时禁言：${target} 每天 ${pad2(startH)}:${pad2(startM)}-${pad2(endH)}:${pad2(endM)}${cross ? '（跨天）' : ''} 期间禁言，结束自动解禁。`);
+    return sendReply(event, `已设置定时禁言：${target} 每天 ${pad2(startH)}:${pad2(startM)}-${pad2(endH)}:${pad2(endM)}${cross ? '（跨天）' : ''} 期间禁言，结束自动解禁。`);
   }
 
   // 一次性模式（保留兼容）：N分钟后 禁言M分钟；到时禁言，时长到自动解禁
@@ -153,7 +153,7 @@ export async function handleScheduler(event, cmd, arg, r) {
   const task = { id: 'T' + (schSeq++), type: 'mute', runAt: t.runAt, repeatDaily: t.repeatDaily, group_id: gid, user_id: target, duration: durSec };
   schTasks.push(task);
   schSave();
-  return sendReply(event, `⏰ 已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 禁言 ${durMin} 分钟。`);
+  return sendReply(event, `已定时：${target} 将于 ${new Date(t.runAt).toLocaleString('zh-CN', { hour12: false })} 禁言 ${durMin} 分钟。`);
 }
 
 // 时间段禁言：在 HH:MM-HH:MM 窗口内禁言（时长覆盖到结束，自动解禁），每天重复
@@ -184,7 +184,7 @@ async function schTick() {
   for (const t of due) {
     try {
       if (t.type === 'remind') {
-        const msg = [segText(`⏰ 定时提醒：${t.content}`)];
+        const msg = [segText(`定时提醒：${t.content}`)];
         if (t.group_id) await callApi('send_group_msg', { group_id: t.group_id, message: msg });
         else await callApi('send_private_msg', { user_id: t.user_id, message: msg });
       } else if (t.type === 'mute') {

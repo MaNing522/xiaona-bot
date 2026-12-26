@@ -1,0 +1,25 @@
+plugins { id 'java' }
+group = 'com.xiaona'
+version = '1.0.0'
+repositories { mavenCentral() }
+dependencies {
+    implementation 'org.ow2.asm:asm:9.7.1'
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+// fat jar：把 ASM 一起打进去，登录服只需要 -javaagent 指这一个文件
+jar {
+    archiveBaseName = 'xiaona-nameagent'
+    manifest {
+        attributes(
+            'Premain-Class': 'com.xiaona.nameagent.NameAgent',
+            'Agent-Class': 'com.xiaona.nameagent.NameAgent',
+            'Can-Redefine-Classes': 'true',
+            'Can-Retransform-Classes': 'true'
+        )
+    }
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}

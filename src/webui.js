@@ -2829,6 +2829,67 @@ async function route(req, res, url) {
     }
   }
 
+  // 网页直聊的流式版本：SSE 逐字推送，前端边收边显示。
+  // 事件：{t:'open'} / {t:'heard',text} / {t:'delta',text} / {t:'reset'} / {t:'done',reply,voices} / {t:'error',error}
+  if (url.pathname === '/api/trial/chat/stream' && req.method === 'POST') {
+    const sess = sessionOf(req);
+    if (!sess) return sendJSON(res, 401, { ok: false, error: '请先登录', login: true });
+    if (sess.role !== 'owner') return sendJSON(res, 403, { ok: false, error: '只有所有者可以使用网页直聊' });
+    if (!trialChat) return sendJSON(res, 503, { ok: false, error: '聊天未就绪（机器人还没起来）' });
+    const cid = trialClientId(req, res);
+    const body = await readBody(req);
+    let t = String(body.text || '').trim();
+    const isVoice = !t && !!body.audio;
+    if (isVoice) {
+      const buf = Buffer.from(String(body.audio), 'base64');
+      if (!buf.length) return sendJSON(res, 400, { ok: false, error: '语音内容为空' });
+      if (buf.length > 12 * 1024 * 1024) return sendJSON(res, 400, { ok: false, error: '录音太长了（最多 60 秒）' });
+      const fmt = /^(wav|mp3|ogg|webm|m4a)$/i.test(String(body.format || '')) ? String(body.format).toLowerCase() : 'wav';
+      const tmp = path.join(os.tmpdir(), `xn-trial-${crypto.randomBytes(6).toString('hex')}.${fmt}`);
+      fs.writeFileSync(tmp, buf);
+      try {
+        t = String((await transcribe({ path: tmp, format: fmt })) || '').trim();
+      } finally {
+        try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉就算了 */ }
+      }
+      if (!t) return sendJSON(res, 400, { ok: false, error: '语音没听清，再说一遍？' });
+    }
+    if (!t) return sendJSON(res, 400, { ok: false, error: '内容为空' });
+    if (t.length > 500) return sendJSON(res, 400, { ok: false, error: '太长了（最多 500 字）' });
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    let closed = false;
+    req.on('close', () => { closed = true; });
+    const send = (obj) => {
+      if (closed) return;
+      try { res.write('data: ' + JSON.stringify(obj) + '\n\n'); } catch { closed = true; }
+    };
+    const ping = setInterval(() => { if (!closed) { try { res.write(': ping\n\n'); } catch { closed = true; } } }, 15000);
+    send({ t: 'open' });
+    if (isVoice) send({ t: 'heard', text: t });
+    const onDelta = (text) => send({ t: 'delta', text });
+    onDelta.reset = () => send({ t: 'reset' });
+    try {
+      const result = await trialChat(cid, t, { owner: true, onDelta });
+      const reply = typeof result === 'string' ? result : String((result && result.reply) || '');
+      const voices = (result && Array.isArray(result.voices)) ? result.voices : [];
+      send({ t: 'done', reply, voices });
+    } catch (e) {
+      const reason = String((e && e.message) || e || '未知错误');
+      logger.warn(`[网页直聊] 这轮没回成：${reason}`);
+      send({ t: 'error', error: reason });
+    } finally {
+      clearInterval(ping);
+      try { res.end(); } catch { /* 已断开 */ }
+    }
+    return;
+  }
+
   // 公开数据：服务器主页轮询用。不返回密钥、群号、坐标等敏感信息。
   if (url.pathname === '/api/home' && req.method === 'GET') {
     return sendJSON(res, 200, await homeSummary());

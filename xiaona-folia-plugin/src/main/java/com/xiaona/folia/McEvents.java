@@ -138,7 +138,7 @@ public class McEvents {
         if (text == null || text.isEmpty()) return false;
         Component msg = render(text, tagColor);
         try {
-            Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            Sched.global(plugin, () -> {
                 try { Bukkit.broadcast(msg); } catch (Exception ignored) {}
             });
             return true;
@@ -153,7 +153,7 @@ public class McEvents {
         if (p == null) return false;
         Component msg = render(text, tagColor);
         try {
-            p.getScheduler().execute(plugin, () -> {
+            Sched.entity(plugin, p, () -> {
                 try { p.sendMessage(msg); } catch (Exception ignored) {}
             }, null, 0L);
             return true;
@@ -171,7 +171,7 @@ public class McEvents {
             if (p == null) continue;
             delivered++;
             try {
-                p.getScheduler().execute(plugin, () -> {
+                Sched.entity(plugin, p, () -> {
                     try { p.sendMessage(msg); } catch (Exception ignored) {}
                 }, null, 0L);
             } catch (Exception ignored) {}

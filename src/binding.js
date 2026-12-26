@@ -326,7 +326,7 @@ export function answerCaptcha(qq, text) {
   }
   if (Date.now() > p.expires) {
     pending.delete(key);
-    return { handled: true, ok: false, msg: `⌛ 验证码已过期，请重新发送 #绑定 ${p.gameId}` };
+    return { handled: true, ok: false, msg: `验证码已过期，请重新发送 #绑定 ${p.gameId}` };
   }
   // 只有「基本就是 4 位数字」才消费：允许前后有空白/标点、以及一个 @昵称（如 "@小钠 4832"）。
   // 不能用宽松的 \D{0,8}：那会把「我买了 1000 个方块」这类正常聊天也吞掉，还会白烧一次重试次数。

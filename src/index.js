@@ -25,7 +25,7 @@ import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clea
 import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
-import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
+import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
 import { nextShakeLine } from './shake.js';
 import { parseForwardInput, buildForwardNodes, rawArgAfter } from './forward.js';
 import { maskForwardText, librarySize } from './tencentWords.js';
@@ -817,7 +817,7 @@ function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
  * @param {Array}  [o.extraUserMessages] 本轮已合并的其他用户消息（同一个人连发的几条）
  * @returns {Promise<{reply:string, wantVoice:boolean, skip:boolean}>}
  */
-async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [] }) {
+async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [], onDelta = null }) {
     const caps = { plan: isPlanAvailable() };
     let tools = toolsForRole(role, caps);
     if (!allowSearch) tools = tools.filter((t) => t.function.name !== 'web_search');
@@ -840,15 +840,24 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
         ...(Array.isArray(extraUserMessages) ? extraUserMessages : []),
     ];
 
-    const chat = (body) => chatCompletionRaw({
-        messages: body.messages,
-        temperature: 0.7,
-        maxTokens: pickMaxTokens(metaLine),
-        userId,
-        tools: body.tools,
-        toolChoice: 'auto',
-        signal,
-    });
+    const chat = (body) => {
+        let streamed = 0;
+        return chatCompletionRaw({
+            messages: body.messages,
+            temperature: 0.7,
+            maxTokens: pickMaxTokens(metaLine),
+            userId,
+            tools: body.tools,
+            toolChoice: 'auto',
+            signal,
+            // 只有网页私聊这类需要"边生成边看"的场景才传 onDelta，其它调用保持非流式
+            onDelta: onDelta ? (d) => { streamed += d.length; onDelta(d); } : undefined,
+        }).then((r) => {
+            // 这一步其实只是在调工具：刚才流出去的只是中途旁白，不算回复，让前端清掉
+            if (onDelta && streamed && r.tool_calls && typeof onDelta.reset === 'function') onDelta.reset();
+            return r;
+        });
+    };
 
     // 工具调用循环、【REPLY】/【VOICE】标记解析、是否跳过，统一由 agent 内核处理
     const result = await runAgentReply({
@@ -1145,6 +1154,7 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         },
         // 管理员/主人经 AI 执行游戏命令（经桥转发给服务端；白名单由 mod 侧把关）
         runCommand: (cmd) => runMcCommandBridge(cmd),
+        suggestCommand: (cmd) => suggestMcCommand(cmd),
         // 小钠自己的 MC 客户端（headless 子进程，离线名 xiaona）：进服、下指令、看地图
         mcbot: mcBot,
         // 待处理的好友申请 / 进群申请 / 群邀请（引用卡片回复被吞时，让 AI 直接查和批）
@@ -4351,6 +4361,8 @@ async function runTrialChat(clientId, text, opts) {
         allowSkip: false,
         allowSearch: searchEnabled(),
         allowVoice: true,
+        // 网页私聊的流式版本会传 onDelta：正文边生成边推给前端
+        onDelta: (opts && opts.onDelta) || null,
         userId: who.key + ':' + String(clientId || 'default'),   // KV 缓存按客户端隔离
         ctx: buildAgentCtx(who.key, who.qq || '', {
             sendVoice: async (line) => {

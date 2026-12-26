@@ -197,7 +197,7 @@ export const AGENT_TOOLS = [
     minRole: 'admin',
     function: {
       name: 'mcbot_chat',
-      description: '让小钠在游戏公屏发言。**要执行服务器命令（/login、/spawn 等）请用 mcbot_command**。',
+      description: '让小钠在游戏公屏发言。要执行服务器管理命令请用 mc_command（控制台，不需要进服）。',
       parameters: {
         type: 'object',
         properties: { text: { type: 'string', description: '要说的话（最多 200 字）' } },
@@ -210,7 +210,7 @@ export const AGENT_TOOLS = [
     minRole: 'admin',
     function: {
       name: 'mcbot_command',
-      description: '以小钠的 MC 客户端执行一条服务器命令（不用写 / 也行，会自动补）。适合 /login、/reg、/spawn、/home 等服务器指令。',
+      description: '以小钠**自己的 MC 客户端（玩家身份）**发一条玩家命令，只有在它已经进服、且命令必须由这个玩家发出时才用（如 /login、/reg、/spawn、/home、/tpa）。**服务器管理命令（tp/give/gamemode/time/weather/ban/op/setblock/data…）一律用 mc_command 走控制台，绝对不要为了跑命令去 mcbot_join 进服。**',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: '命令内容，如 /login 密码 或 spawn' } },
@@ -268,10 +268,10 @@ export const AGENT_TOOLS = [
     run: async (_args, ctx) => ctx.balance(),
   },
   {
-    minRole: 'admin',
+    minRole: 'owner',
     function: {
       name: 'mc_command',
-      description: '在 Minecraft 服务器上执行一条命令（如 tp、give、gamemode、time、weather、kill、ban…）。**仅管理员/主人可用**。对方明确要求你改游戏状态时才用（如"把时间调成白天""给某人加个权限"）；只是好奇地问"能不能"不要执行。命令不要带前导斜杠。',
+      description: '以**服务器控制台身份**执行一条 Minecraft 命令（不是无头客户端进服，不需要任何玩家在线）。**仅所有者可用**。可以执行任何命令：tp、give、gamemode、time、ban、data merge、summon、setblock…都行。对方明确要求你改游戏状态时才用；只是好奇地问"能不能"不要执行。命令不要带前导斜杠。不确定参数写法时，先用 mc_complete 拉一次补全。',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string', description: '要执行的服务器命令，不含前导 /，例如 "time set day" 或 "give Steve diamond 1"' } },
@@ -279,6 +279,19 @@ export const AGENT_TOOLS = [
       },
     },
     run: async (args, ctx) => ctx.runCommand(String(args.command || '').trim()),
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'mc_complete',
+      description: '拉取 Minecraft 命令补全（等同在服务器控制台按 Tab），返回命令名或参数的候选。**仅所有者可用**。想确认命令是否存在、参数该怎么写时用它，不要靠猜。部分输入（如 "give " 后面留空格）会列出该位置可填的内容。',
+      parameters: {
+        type: 'object',
+        properties: { command: { type: 'string', description: '正在输入的命令片段，不含前导 /，例如 "g"、"give Steve "、"time set "' } },
+        required: ['command'],
+      },
+    },
+    run: async (args, ctx) => ctx.suggestCommand(String(args.command || '')),
   },
   {
     minRole: 'guest',

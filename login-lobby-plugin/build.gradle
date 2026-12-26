@@ -1,36 +1,15 @@
-plugins {
-    id 'java'
-}
-
+plugins { id 'java' }
 group = 'com.xiaona'
-version = '1.0.2'
-
+version = '1.0.5'
 repositories {
-    mavenCentral()
+    maven { url = 'https://maven.aliyun.com/repository/public/' }
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
 }
-
 dependencies {
-    // Bukkit / Adventure 等 API 复用重启助手插件目录里预下载的 jar
-    compileOnly fileTree(dir: '../xiaona-restart-plugin/libs', include: ['*.jar'])
+    compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
 }
-
-java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
-}
-
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 21
 }
-
-tasks.withType(ProcessResources).configureEach {
-    filteringCharset = 'UTF-8'
-}
-
-jar {
-    archiveBaseName = 'LoginLobby'
-    archiveVersion = project.version
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
-}
+processResources { filesMatching('plugin.yml') { expand(version: project.version) } }

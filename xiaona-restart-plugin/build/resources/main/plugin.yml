@@ -1,0 +1,16 @@
+name: XiaonaRestart
+version: '1.0.0'
+main: com.xiaona.restart.RestartPlugin
+api-version: '1.21'
+folia-supported: true
+description: 单独重启主服或登录服（/xnrestart main|login）
+author: xiaona
+commands:
+  xnrestart:
+    description: 单独重启主服或登录服
+    usage: /xnrestart <main|login>
+    permission: xiaonarestart.use
+permissions:
+  xiaonarestart.use:
+    description: 使用 /xnrestart
+    default: op

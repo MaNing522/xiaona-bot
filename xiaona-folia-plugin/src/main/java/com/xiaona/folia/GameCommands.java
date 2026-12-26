@@ -1,58 +1,53 @@
 package com.xiaona.folia;
 
 import org.bukkit.Bukkit;
-import org.bukkit.command.BufferedCommandSender;
-import org.bukkit.permissions.Permission;
 import org.bukkit.plugin.Plugin;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 在服务端区域线程执行一条游戏命令，并把它产生的反馈文本收集回来。
+ * 在服务端主线程以**控制台身份**执行一条游戏命令，并把它产生的反馈文本收集回来。
  *
- * 命令用服务器控制台身份（等同于控制台权限），所以能跑 /ban、/give 这类需要 OP 的命令；
- * 输出被收集到 {@link BufferedCommandSender}，不广播给在线 OP。
+ * 发送者必须是真控制台：Paper 的 VanillaCommandWrapper 只接受 ConsoleCommandSender / Player，
+ * 自造的 CommandSender 会被拒（"Cannot make ... a vanilla command listener"）。
+ * 而控制台身份拿到之后，反馈并不回给发送者，是直接打进日志/终端的，
+ * 所以另外挂 ConsoleCapture 把这段时间的输出抄回来。
  */
 public final class GameCommands {
     private GameCommands() {}
 
-    private static final long TIMEOUT_MS = 3000L;
+    /** 等待命令反馈的时间：主线程执行 + 1 tick 收残留输出 */
+    private static final long TIMEOUT_MS = 4000L;
 
-    /** 只能从 HTTP 线程调用（内部调度到区域线程并等待） */
+    /** 只能从 HTTP 线程调用（内部调度到主线程并等待） */
     public static String run(Plugin plugin, String command) {
         if (command == null || command.isBlank()) return "";
-        CapturingSender sender = new CapturingSender();
+
+        ConsoleCapture capture = new ConsoleCapture();
         CompletableFuture<Boolean> done = new CompletableFuture<>();
         try {
-            Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+            capture.start(plugin);
+            Sched.global(plugin, () -> {
                 try {
-                    Bukkit.dispatchCommand(sender, command);
+                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
                 } catch (Throwable t) {
-                    sender.sendMessage("执行出错：" + t.getMessage());
+                    capture.add("执行出错：" + t.getMessage());
                 } finally {
-                    done.complete(Boolean.TRUE);
+                    // 再等 2 tick，让异步日志/终端把最后几行刷出来
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> done.complete(Boolean.TRUE), 2L);
                 }
             });
-        } catch (Exception e) {
-            return "调度失败：" + e.getMessage();
+        } catch (Throwable t) {
+            capture.add("调度失败：" + t.getMessage());
+            done.complete(Boolean.TRUE);
         }
         try {
             done.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (Exception ignored) {
             // 超时：把已经收到的部分返回
         }
-        String buf = sender.getBuffer();
-        return buf == null ? "" : buf.trim();
-    }
-
-    /** 收集命令反馈；权限判断一律按"控制台"放行 */
-    private static final class CapturingSender extends BufferedCommandSender {
-        @Override public boolean isOp() { return true; }
-        @Override public void setOp(boolean value) { /* 无状态 */ }
-        @Override public boolean hasPermission(String name) { return true; }
-        @Override public boolean hasPermission(Permission perm) { return true; }
-        @Override public boolean isPermissionSet(String name) { return true; }
-        @Override public boolean isPermissionSet(Permission perm) { return true; }
+        capture.stop();
+        return capture.text();
     }
 }

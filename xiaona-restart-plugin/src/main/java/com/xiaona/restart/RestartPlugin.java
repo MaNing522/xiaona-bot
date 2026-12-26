@@ -11,23 +11,27 @@ import java.nio.file.Files;
 import java.util.Locale;
 
 /**
- * 单独重启主服或登录服。
+ * 单独重启主服或登录服：/xnrestart main|login。
  *
- * - /xnrestart main：写 restart-main.flag 后让主服正常关服，
- *   由 start.sh 的循环检测标记并只把主服重新拉起来，登录服和代理不受影响。
- * - /xnrestart login：调 restart-login.sh，只杀登录服并按 pid 文件重新拉起。
+ * 主服通过写 main-restarting.flag / restart-main.flag，再由外部守护脚本重启；
+ * 登录服直接拉起 restart-login.sh。全部走 Bukkit 主线程调度（Paper/Leaves），
+ * 不调用任何 Folia 的 RegionScheduler。
  */
 public final class RestartPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
         getLogger().info("小钠重启助手已加载：/xnrestart <main|login>");
-        // 主服 tick 循环跑起来（= 完全开启）5 秒后清掉“维护中”标记，登录服随即恢复放行
+        // 启动 5 秒后清掉上次重启留下的维护标记；调度失败就退化成独立线程等 8 秒
         try {
-            Bukkit.getGlobalRegionScheduler().runDelayed(this, task -> clearMainClosedFlag(), 100L);
+            Bukkit.getScheduler().runTaskLater(this, this::clearMainClosedFlag, 100L);
         } catch (Throwable t) {
             Thread th = new Thread(() -> {
-                try { Thread.sleep(8000L); } catch (InterruptedException ignored) { }
+                try {
+                    Thread.sleep(8000L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
                 clearMainClosedFlag();
             }, "xiaona-restart-flag");
             th.setDaemon(true);
@@ -37,9 +41,13 @@ public final class RestartPlugin extends JavaPlugin {
 
     private void clearMainClosedFlag() {
         try {
-            File f = new File(Bukkit.getWorldContainer(), "main-restarting.flag");
-            if (f.isFile() && f.delete()) getLogger().info("主服已完全开启，维护标记已清除。");
-        } catch (Throwable ignored) { }
+            File flag = new File(Bukkit.getWorldContainer(), "main-restarting.flag");
+            if (flag.isFile() && flag.delete()) {
+                getLogger().info("主服已完全开启，维护标记已清除。");
+            }
+        } catch (Throwable ignored) {
+            // 标记文件删不掉不影响运行
+        }
     }
 
     @Override
@@ -48,15 +56,14 @@ public final class RestartPlugin extends JavaPlugin {
             sender.sendMessage("权限不足。");
             return true;
         }
-        String what = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
-        File root = Bukkit.getWorldContainer();
+        String target = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : "";
+        File worldContainer = Bukkit.getWorldContainer();
 
-        if ("main".equals(what)) {
+        if ("main".equals(target)) {
             try {
-                Files.writeString(new File(root, "restart-main.flag").toPath(),
+                Files.writeString(new File(worldContainer, "restart-main.flag").toPath(),
                         Long.toString(System.currentTimeMillis()));
-                // 同时立起“维护中”标记：从收到命令起登录服就不再放人，直到主服完全开启
-                Files.writeString(new File(root, "main-restarting.flag").toPath(),
+                Files.writeString(new File(worldContainer, "main-restarting.flag").toPath(),
                         Long.toString(System.currentTimeMillis()));
             } catch (IOException e) {
                 sender.sendMessage("写重启标记失败：" + e.getMessage());
@@ -64,15 +71,15 @@ public final class RestartPlugin extends JavaPlugin {
             }
             sender.sendMessage("§e主服约 1 秒后重启，登录服和代理不受影响。");
             try {
-                Bukkit.getGlobalRegionScheduler().runDelayed(this, task -> Bukkit.shutdown(), 20L);
+                Bukkit.getScheduler().runTaskLater(this, Bukkit::shutdown, 20L);
             } catch (Throwable t) {
                 Bukkit.shutdown();
             }
             return true;
         }
 
-        if ("login".equals(what)) {
-            File script = new File(root, "restart-login.sh");
+        if ("login".equals(target)) {
+            File script = new File(worldContainer, "restart-login.sh");
             if (!script.isFile()) {
                 sender.sendMessage("找不到 restart-login.sh。");
                 return true;
@@ -80,7 +87,7 @@ public final class RestartPlugin extends JavaPlugin {
             try {
                 new ProcessBuilder("setsid", "bash", script.getAbsolutePath())
                         .redirectErrorStream(true)
-                        .redirectOutput(new File(root, "logs/restart-login.log"))
+                        .redirectOutput(new File(worldContainer, "logs/restart-login.log"))
                         .start();
             } catch (IOException e) {
                 sender.sendMessage("启动重启脚本失败：" + e.getMessage());

@@ -1,0 +1,6 @@
+name: DynamicBotPrefix
+version: '1.0.0'
+main: com.xiaona.dynamicbot.DynamicBotPrefix
+api-version: '1.21'
+softdepend: [Leaves]
+description: Leaves /bot 前缀改为召唤者ID

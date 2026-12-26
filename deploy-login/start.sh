@@ -6,7 +6,7 @@ HTTP_PORT=25567
 MAIN_PORT=25568
 LOGIN_PORT=25569
 MAIN_MEM=8192
-LOGIN_MEM=1024
+LOGIN_MEM=3072
 VELOCITY_MEM=512
 
 cd "$(dirname "$0")" || exit 1
@@ -45,6 +45,7 @@ cleanup() {
     [ -n "${MUX2_PID}" ] && kill "${MUX2_PID}" 2>/dev/null
     [ -n "${VEL_PID}" ] && kill "${VEL_PID}" 2>/dev/null
     [ -n "${LOGIN_PID}" ] && kill "${LOGIN_PID}" 2>/dev/null
+    pkill -f 'paper-1.21.11-132.jar' 2>/dev/null
     pkill -f 'leaves-1.21.11-' 2>/dev/null
     rm -f portmux.pid portmux-25565.pid velocity.pid login.pid
 }
@@ -69,7 +70,24 @@ wait_done() {
 echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
 
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
-(cd login && exec ${JAVA} -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar paper-1.21.11-132.jar nogui) > logs/login.log 2>&1 &
+# 登录服单独守护：进程退出（崩溃 / 被 OOM 杀 / 被外部 kill）后 5 秒自动拉起。
+# 以前只启动一次，登录服一挂 Velocity 唯一的 try 后端就没了，玩家表现为“连不上”。
+# 崩溃日志留在 logs/login.log.last，OOM 会写 login/heapdump.hprof。
+: > logs/login.log
+(
+    while :; do
+        (cd login && exec ${JAVA} -javaagent:xiaona-nameagent.jar -Xms256M -Xmx${LOGIN_MEM}M -XX:+UseG1GC -XX:+UseCompactObjectHeaders \
+            -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=login/heapdump.hprof \
+            -jar paper-1.21.11-132.jar nogui) >> logs/login.log 2>&1 &
+        LOGIN_JAVA=$!
+        echo "${LOGIN_JAVA}" > login.pid
+        wait "${LOGIN_JAVA}"
+        LOGIN_CODE=$?
+        echo "[$(date '+%F %T')] 登录服已退出（code=${LOGIN_CODE}），5 秒后自动重启" >> logs/login.log
+        [ -f logs/login.log ] && mv -f logs/login.log logs/login.log.last
+        sleep 5
+    done
+) &
 LOGIN_PID=$!
 echo "${LOGIN_PID}" > login.pid
 

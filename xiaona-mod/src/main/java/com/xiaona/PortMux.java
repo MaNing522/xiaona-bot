@@ -132,20 +132,27 @@ public class PortMux {
     private void handle(Socket client) {
         Socket upstream = null;
         Integer upPort = null;
+        String peer = peerIp(client);
         try {
             client.setTcpNoDelay(true);
+            System.out.println("[PortMux] accept " + peer);
             byte[] head = new byte[SNIFF_BYTES];
             int n = readHead(client, head);
             if (n <= 0) { close(client); return; }
 
             boolean web = isHttpMethod(head, n);
             int target = web ? webPort : mcPort;
+            StringBuilder hx = new StringBuilder();
+            for (int i = 0; i < n; i++) hx.append(String.format("%02x ", head[i]));
+            System.out.println("[PortMux] " + peer + " head=" + hx + " -> " + (web ? "http" : "mc") + ":" + target);
 
             upstream = new Socket();
             upstream.setTcpNoDelay(true);
             upstream.connect(new InetSocketAddress("127.0.0.1", target), 5000);
+            System.out.println("[PortMux] " + peer + " upstream connected " + target);
             // 在把首包交给 MC 之前先把映射记好：MC 收到握手时就要能反查到真实 IP
             if (!web) {
+                writeProxyHeader(client, upstream);
                 int lp = upstream.getLocalPort();
                 String real = peerIp(client);
                 if (lp > 0 && real != null) {
@@ -167,11 +174,32 @@ public class PortMux {
             t1.join();
             t2.join();
         } catch (Exception e) {
+            System.out.println("[PortMux] " + peer + " error: " + e);
             close(client);
             close(upstream);
         } finally {
             if (upPort != null) realByUpstreamPort.remove(upPort);
         }
+    }
+
+    /**
+     * 在 MC 数据前补一行 HAProxy PROXY protocol v1，让 Velocity 能拿到真实客户端 IP。
+     * Velocity 的 advanced.haproxy-protocol 必须同步开启；HTTP 连接不写这行。
+     */
+    private static void writeProxyHeader(Socket client, Socket upstream) throws IOException {
+        String src = peerIp(client);
+        if (src == null) return;
+        String line;
+        if (src.indexOf(':') >= 0) {
+            // 目的地是 127.0.0.1（IPv4），PROXY v1 不允许混用 TCP6/TCP4，退回 UNKNOWN。
+            line = "PROXY UNKNOWN\r\n";
+        } else {
+            line = "PROXY TCP4 " + src + " 127.0.0.1 "
+                    + client.getPort() + " " + upstream.getPort() + "\r\n";
+        }
+        OutputStream out = upstream.getOutputStream();
+        out.write(line.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        out.flush();
     }
 
     /** 连接对端的 IP（真实客户端地址） */
@@ -234,5 +262,22 @@ public class PortMux {
         if (s != null) {
             try { s.close(); } catch (IOException ignored) {}
         }
+    }
+
+    /** 独立进程入口：listenPort mcHost mcPort webHost webPort */
+    public static void main(String[] args) throws Exception {
+        if (args.length < 5) {
+            System.out.println("usage: PortMux <listenPort> <mcHost> <mcPort> <webHost> <webPort>");
+            return;
+        }
+        int listenPort = Integer.parseInt(args[0]);
+        int mcPort = Integer.parseInt(args[2]);
+        int webPort = Integer.parseInt(args[4]);
+        PortMux mux = new PortMux(listenPort, webPort, mcPort);
+        if (!mux.start()) {
+            System.exit(1);
+        }
+        System.out.println("[PortMux] listen=" + listenPort + " mc=127.0.0.1:" + mcPort + " http=127.0.0.1:" + webPort);
+        new java.util.concurrent.CountDownLatch(1).await();
     }
 }

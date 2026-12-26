@@ -2,23 +2,24 @@ package com.xiaona.folia;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 小钠桥 Folia/Paper 插件入口。
@@ -35,12 +36,21 @@ public class XiaonaPlugin extends JavaPlugin {
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
     private MotdListener motd;
-    private final Map<UUID, ScheduledTask> trackTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, BukkitTask> trackTasks = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
         BotState.init(getLogger());
         BotState.log("小钠桥插件初始化中 ...");
+        try {
+            getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
+        } catch (Throwable ignored) {
+            // 其他插件可能已注册同一通道
+        }
+
+        Modules mods = new Modules();
+
+        // ---- 基础：配置 / 事件 / 开关。这块起不来后面都没意义 ----
         try {
             config = Config.load(getDataFolder().toPath());
             migrateLegacySecret();
@@ -51,48 +61,96 @@ public class XiaonaPlugin extends JavaPlugin {
             toggles = new RuntimeToggles(config);
             events = new McEvents(this, config.bridge.queueSize);
             events.setTagColor(config.bridge.prefixColor);
-            int zh = ZhText.size();
-            BotState.log(zh > 0
-                    ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"
-                    : "⚠️ 中文语言表未加载：死亡消息与成就播报将保持英文。");
+        } catch (Throwable t) {
+            BotState.error("基础初始化失败（配置/事件/开关）：" + t);
+            getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
+            return;
+        }
+        mods.ok("基础（配置/事件/开关）");
 
-            boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
-            bindBoard = whitelistMode ? null : new BindBoard(this, config.board);
-            whitelistGate = new WhitelistGate(this, config.whitelist);
-            whitelistGate.setEvents(events);
+        int zh = ZhText.size();
+        BotState.log(zh > 0
+                ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"
+                : "⚠️ 中文语言表未加载：死亡消息与成就播报将保持英文。");
 
-            if (config.heatmap != null && config.heatmap.enabled) {
-                positions = new PositionHistory(this, config.heatmap.saveSec);
-            }
+        // ---- 白名单 ----
+        boolean whitelistMode = config.whitelist != null && config.whitelist.enabled;
+        if (whitelistMode) {
+            mods.run("白名单", () -> {
+                whitelistGate = new WhitelistGate(this, config.whitelist);
+                whitelistGate.setEvents(events);
+            });
+        } else {
+            mods.skip("白名单", "config.whitelist.enabled=false");
+        }
 
-            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
-                    bindBoard, whitelistGate, positions);
+        // ---- 绑定计分板（白名单模式下自动让位）----
+        if (whitelistMode) {
+            mods.skip("绑定计分板", "白名单模式已接管");
+        } else if (config.board == null || !config.board.enabled) {
+            mods.skip("绑定计分板", "config.board.enabled=false");
+        } else {
+            mods.run("绑定计分板", () -> bindBoard = new BindBoard(this, config.board));
+        }
 
-            getServer().getPluginManager().registerEvents(new EventListeners(this), this);
+        // ---- 位置热力图 ----
+        if (config.heatmap != null && config.heatmap.enabled) {
+            mods.run("位置热力图", () -> positions = new PositionHistory(this, config.heatmap.saveSec));
+        } else {
+            mods.skip("位置热力图", "config.heatmap.enabled=false");
+        }
+
+        // ---- 进服公告 / 事件监听 / 命令 ----
+        mods.run("进服公告", () -> {
             motd = new MotdListener(this);
             getServer().getPluginManager().registerEvents(motd, this);
-            registerCommands();
+        });
+        mods.run("事件监听", () -> getServer().getPluginManager().registerEvents(new EventListeners(this), this));
+        mods.run("命令", this::registerCommands);
 
-            if (whitelistGate.enabled()) whitelistGate.onServerStarted();
-
-            if (positions != null) {
-                positions.init();
-                long sec = Math.max(5, config.heatmap.saveSec);
-                Bukkit.getAsyncScheduler().runAtFixedRate(this, task -> positions.saveNow(), sec, sec, TimeUnit.SECONDS);
-            }
-
-            bridge.start(config.http.host, config.http.port);
-            maybeAutoImportAuthme();
-
-            // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
-            for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
-
-            bridge.logCapabilities();
-            BotState.log("小钠桥插件加载完成。配置目录: " + getDataFolder());
-        } catch (Throwable t) {
-            BotState.error("初始化失败: " + t);
-            getLogger().log(java.util.logging.Level.SEVERE, "小钠桥插件初始化失败", t);
+        // ---- 外部依赖联动：装了才启用，没装只记跳过 ----
+        Plugin plux = getServer().getPluginManager().getPlugin("PluxLogin");
+        if (config.plux == null || !config.plux.enabled) {
+            mods.skip("PluxLogin 登录联动", "config.plux.enabled=false");
+        } else if (plux == null || !plux.isEnabled()) {
+            mods.skip("PluxLogin 登录联动", "未安装/未启用 PluxLogin");
+        } else {
+            mods.run("PluxLogin 登录联动", () -> {
+                if (!PluxHook.init()) throw new IllegalStateException("反射初始化失败，详见上方日志");
+            });
         }
+        reportOptional(mods, "HuskHomes 家", "HuskHomes");
+        reportOptional(mods, "Plan 查询", "Plan");
+        reportOptional(mods, "Paradigm 封禁", "Paradigm");
+
+        // ---- HTTP 桥（核心出口，起不来要显式记失败）----
+        mods.run("HTTP 桥", () -> {
+            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
+                    bindBoard, whitelistGate, positions);
+            bridge.start(config.http.host, config.http.port);
+            bridge.logCapabilities();
+        });
+
+        // ---- 启动后收尾 ----
+        if (whitelistGate != null && whitelistGate.enabled()) whitelistGate.onServerStarted();
+        if (positions != null) {
+            positions.init();
+            long sec = Math.max(5, config.heatmap.saveSec);
+            Sched.asyncTimer(this, () -> positions.saveNow(), sec * 20, sec * 20);
+        }
+        maybeAutoImportAuthme();
+        // 插件热载/重载时，把已在线的玩家纳入热力图跟踪
+        for (Player p : Bukkit.getOnlinePlayers()) onPlayerJoin(p, false);
+
+        BotState.log(mods.report());
+        BotState.log("小钠桥插件加载完成。配置目录: " + getDataFolder());
+    }
+
+    /** 可选插件联动：装了记为启用，没装记为跳过。 */
+    private void reportOptional(Modules mods, String name, String pluginName) {
+        Plugin p = getServer().getPluginManager().getPlugin(pluginName);
+        if (p != null && p.isEnabled()) mods.ok(name);
+        else mods.skip(name, "未安装 " + pluginName);
     }
 
     /**
@@ -103,7 +161,7 @@ public class XiaonaPlugin extends JavaPlugin {
         if (config == null || config.plux == null || !config.plux.enabled || !config.plux.autoImportAuthme) return;
         Path marker = getDataFolder().toPath().resolve("plux-authme-imported.txt");
         if (Files.exists(marker)) return;
-        Bukkit.getAsyncScheduler().runDelayed(this, task -> {
+        Sched.asyncLater(this, () -> {
             try {
                 String path = authmeDbPath();
                 if (path == null) {
@@ -117,7 +175,7 @@ public class XiaonaPlugin extends JavaPlugin {
             } catch (Throwable e) {
                 BotState.log("[PluxLogin] AuthMe 自动导入失败：" + e);
             }
-        }, 8, TimeUnit.SECONDS);
+        }, 8 * 20);
     }
 
     private static String authmeDbPath() {
@@ -189,18 +247,18 @@ public class XiaonaPlugin extends JavaPlugin {
         UUID id = p.getUniqueId();
         if (trackTasks.containsKey(id)) return;
         try {
-            ScheduledTask task = p.getScheduler().runAtFixedRate(this, t -> {
+            BukkitTask task = Sched.entityTimer(this, p, () -> {
                 try {
                     String dim = p.getWorld().getKey().toString();
                     positions.record(p.getName(), dim, p.getLocation().getX(), p.getLocation().getZ());
                 } catch (Exception ignored) {}
-            }, null, 20L, 20L);
+            }, 20L, 20L);
             trackTasks.put(id, task);
         } catch (Exception ignored) {}
     }
 
     private void cancelTrack(Player p) {
-        ScheduledTask task = trackTasks.remove(p.getUniqueId());
+        BukkitTask task = trackTasks.remove(p.getUniqueId());
         if (task != null) {
             try { task.cancel(); } catch (Exception ignored) {}
         }
@@ -220,6 +278,26 @@ public class XiaonaPlugin extends JavaPlugin {
         if (xn != null) xn.setExecutor(this::onXn);
         PluginCommand manage = getCommand("xiaona");
         if (manage != null) manage.setExecutor(this::onManage);
+        PluginCommand hub = getCommand("hub");
+        if (hub != null) hub.setExecutor(this::onHub);
+    }
+
+    private boolean onHub(CommandSender sender, Command command, String label, String[] args) {
+        if (!(sender instanceof Player p)) {
+            sender.sendMessage("该命令仅玩家可用。");
+            return true;
+        }
+        try {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+            out.writeUTF("Connect");
+            out.writeUTF("login");
+            p.sendPluginMessage(this, "BungeeCord", bytes.toByteArray());
+            p.sendMessage("正在前往登录服...");
+        } catch (Throwable t) {
+            p.sendMessage("无法连接登录服：" + t.getMessage());
+        }
+        return true;
     }
 
     private boolean onXn(CommandSender sender, Command command, String label, String[] args) {
@@ -278,6 +356,14 @@ public class XiaonaPlugin extends JavaPlugin {
         }
         sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off]");
         return true;
+    }
+
+    private static int parseInt(String s, int def) {
+        try {
+            return Integer.parseInt(s == null ? "" : s.trim());
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     private String statusLine() {

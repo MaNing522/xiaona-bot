@@ -123,36 +123,70 @@ public final class PositionHistory {
             s.lastZ = round(z);
             s.lastT = now;
         }
-        if (now - lastSave >= saveMs) saveNow();
+        // 落盘不在这里做：record() 跑在主线程（每个玩家每秒一次），
+        // 以前在这里直接 saveNow() 会在主线程序列化整张热力图（几 MB）+ 写盘，
+        // 每次都会卡住一个tick（表现为每分钟一次网络高延迟）。
+        // 现在只由 XiaonaPlugin 的异步定时器负责保存。
     }
 
+    /**
+     * 落盘。可以在任意线程调用。
+     *
+     * 关键点：只在 {@link #lock} 里做「把数据拷成 long[]」，JSON 构造、序列化和写文件
+     * 全部放到锁外，避免异步保存期间卡住主线程里每秒一次的 record()。
+     */
     public void saveNow() {
         Path f = file;
         if (f == null) return;
-        JsonObject root = new JsonObject();
-        root.addProperty("version", 2);
-        JsonObject players = new JsonObject();
+
+        // 1) 锁内：轻量拷贝（每个区块 5 个 long：cx, cz, 首次时间, 最近时间, 次数）
+        List<Object[]> copied = new ArrayList<>();
         synchronized (lock) {
             for (Map.Entry<String, Map<String, Series>> pe : data.entrySet()) {
-                JsonObject dims = new JsonObject();
                 for (Map.Entry<String, Series> de : pe.getValue().entrySet()) {
-                    JsonArray arr = new JsonArray();
-                    for (Map.Entry<Long, long[]> ce : de.getValue().chunks.entrySet()) {
+                    Map<Long, long[]> chunks = de.getValue().chunks;
+                    if (chunks.isEmpty()) continue;
+                    long[] flat = new long[chunks.size() * 5];
+                    int i = 0;
+                    for (Map.Entry<Long, long[]> ce : chunks.entrySet()) {
                         long k = ce.getKey();
-                        JsonArray q = new JsonArray();
-                        q.add((int) (k >> 32));
-                        q.add((int) k);
-                        q.add(ce.getValue()[0]);
-                        q.add(ce.getValue()[1]);
-                        q.add(ce.getValue()[2]);
-                        arr.add(q);
+                        long[] v = ce.getValue();
+                        flat[i++] = k >> 32;
+                        flat[i++] = k;
+                        flat[i++] = v[0];
+                        flat[i++] = v[1];
+                        flat[i++] = v[2];
                     }
-                    dims.add(de.getKey(), arr);
+                    copied.add(new Object[]{pe.getKey(), de.getKey(), flat});
                 }
-                players.add(pe.getKey(), dims);
             }
         }
+
+        // 2) 锁外：拼 JSON
+        Map<String, JsonObject> byPlayer = new LinkedHashMap<>();
+        for (Object[] e : copied) {
+            String name = (String) e[0];
+            String dim = (String) e[1];
+            long[] flat = (long[]) e[2];
+            JsonArray arr = new JsonArray(flat.length / 5);
+            for (int i = 0; i < flat.length; i += 5) {
+                JsonArray q = new JsonArray(5);
+                q.add((int) flat[i]);
+                q.add((int) flat[i + 1]);
+                q.add(flat[i + 2]);
+                q.add(flat[i + 3]);
+                q.add(flat[i + 4]);
+                arr.add(q);
+            }
+            byPlayer.computeIfAbsent(name, k -> new JsonObject()).add(dim, arr);
+        }
+        JsonObject players = new JsonObject();
+        byPlayer.forEach(players::add);
+        JsonObject root = new JsonObject();
+        root.addProperty("version", 2);
         root.add("players", players);
+
+        // 3) 锁外：序列化 + 写盘
         try {
             Files.createDirectories(f.getParent());
             Files.writeString(f, GSON.toJson(root), StandardCharsets.UTF_8);

@@ -85,7 +85,7 @@ public class WhitelistGate {
             canonical.remove(key);
         }
         if (!enabled()) return;
-        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+        Sched.global(plugin, () -> {
             try {
                 if (isBound) grantByName(player);
                 else revokeByName(player);
@@ -120,7 +120,7 @@ public class WhitelistGate {
      */
     private void syncLive(boolean full) {
         Set<String> snapshot = new HashSet<>(bound);
-        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+        Sched.global(plugin, () -> {
             try {
                 for (String k : snapshot) grantByName(canonical.getOrDefault(k, k));
                 if (full) {
@@ -220,7 +220,7 @@ public class WhitelistGate {
     }
 
     private void grantAsync(String name) {
-        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
+        Sched.global(plugin, () -> {
             try { grantByName(name); } catch (Exception ignored) {}
         });
     }

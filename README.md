@@ -7,7 +7,8 @@
 基于**真实 QQ 账号**的群聊机器人，外加一个 **Minecraft Fabric 服务端模组**，把 QQ 群和游戏内聊天双向打通。
 
 - **本机（Windows）**：QQ 登录（SnowLuma / OneBot11，注入桌面 QQ）、AI 回复、联网搜索、语音、截图、网页控制面板、QQ ↔ 游戏ID 绑定、完整的命令系统。
-- **服务端（Fabric 1.21.11）**：把游戏事件（聊天 / 进出服 / 死亡 / 成就）推给本机，接收本机投递的文本；**与 MC 共用同一个端口**（端口复用），即使服务商只放行一个端口也能用。
+- **服务端（Paper / Leaves 1.21.11）**：插件版 `xiaona-folia`（现役）把游戏事件（聊天 / 进出服 / 死亡 / 成就）推给本机，接收本机投递的文本；**与 MC 共用同一个端口**（端口复用），即使服务商只放行一个端口也能用。Fabric 版 `xiaona-mod` 保留，接口完全一致。
+- **登录服（Paper 1.21.11）**：`login-lobby-plugin` 负责大厅物品与交互限制，`login-name-agent` 放开原版用户名校验，支持中文游戏ID。
 
 > 本仓库不含 SnowLuma 本体（体积大，已在 `.gitignore` 中排除），需自行下载后放到 `snowluma/` 目录（当前使用 **2.1.1**；lite 包即可，因为启动器始终用系统 Node 跑 `index.mjs`，不依赖完整版内置的 node.exe）；它依赖**桌面 QQ 客户端**，并且只能扫码登录。
 
@@ -19,7 +20,7 @@
         QQ 群 / 私聊                          游戏内玩家
              │                                     │
              ▼                                     ▼
-   SnowLuma (OneBot11, ws://127.0.0.1:3001) Fabric 模组 xiaona（服务端）
+   SnowLuma (OneBot11, ws://127.0.0.1:3001)   服务端桥（xiaona-folia / xiaona-mod）
              │                                     │
              └──────────────┬──────────────────────┘
                             ▼
@@ -28,7 +29,7 @@
                    ├─ 联网搜索 / 语音 / 截图
                    ├─ 命令系统 / 定时任务 / 权限
                    ├─ 网页控制面板 :80 (HTTP，可选 HTTPS)
-                   └─ 加签 HTTP + SSE  ◄──►  服务端 mod（端口复用，共用一个对外端口）
+                   └─ 加签 HTTP + SSE  ◄──►  服务端桥（端口复用，共用一个对外端口）
 ```
 
 - QQ 与 AI **全部在本机运行**；服务端只运行一个轻量桥。
@@ -44,7 +45,7 @@
 - **QQ ↔ 游戏ID 绑定**：**只能在桥接群**里发 `#绑定 <游戏ID>`（其他群和私聊都不行），过图形验证码即可把群里消息转发进游戏（每人最多 3 个）。
 - **游戏桥**：双向聊天转发、进出服/死亡/成就提示、游戏图片转 QQ 真图、公聊限速与重复内容屏蔽。
 - **网页控制面板**：HTTP（默认，可选 HTTPS）+ 登录鉴权 + 图形验证码 + 登录限速；可查看状态、管理权限、以机器人身份发消息、开关功能、人工接管。「全局设置」管默认参数，「会话设置」只改单个群/私聊。
-- **网页直聊（需登录）**：`/trial` 已改为 302 跳转 `/qq`，不再提供免登录试用；登录后按**所有者**身份跟小钠直聊（套用 `BOT_OWNER` 信息），支持 `#命令` 与语音。
+- **网页直聊（需登录）**：`/trial` 已改为 302 跳转 `/qq`，不再提供免登录试用；登录后按**所有者**身份跟小钠直聊（套用 `BOT_OWNER` 信息），支持 `#命令`、语音与**流式逐字输出**；`/qq` 页面里置顶的「小钠」会话是同一套身份与历史。
 - **老旧浏览器兼容**：不支持 `async` / `?.` / `??` / `fetch` 的老浏览器自动跳到 `/legacy` 精简页（状态 / 登录 / 网页直聊），现代浏览器照常使用完整面板。
 - **命令系统**：`#帮助` 分类菜单，覆盖绑定、记忆、群管、定时、主人、工具等。
 - **文字转语音**、**屏幕/网址截图**、**MC 服务器状态查询**、**定时提醒/定时禁言**。
@@ -57,6 +58,10 @@
 - **日志落盘**：终端、面板实时日志、`logs/YYYY-MM-DD.log` 三处同步，级别可配。
 - **宽松限速**：冷却与分钟超限**静默排队**（等够了自动回），只有额度用满/排太久才提示；刷屏才静默丢弃。
 - **成本优化**：锁死 system prompt 前缀以命中缓存（实测命中约 5.6k tokens）、按类型限制 `max_tokens`、透传 `user`。
+- **服务端桥按模块装配**：白名单 / 绑定计分板 / 位置热力图 / PluxLogin 联动 / HuskHomes / Plan / Paradigm / HTTP 桥各自独立启动，缺依赖只记「跳过」，单个模块出错不会拖垮整体；启动末尾打印一张模块状态表。
+- **中文游戏ID**：1~16 个中英文、数字或下划线，中文一个字算一个字符；主服由 `xiaona-mod` 的 `PlayerNameMixin`、登录服由 `login-name-agent` 放开原版校验，命令里的中文名也能正常解析。
+- **位置热力图**：按玩家记录加载过的区块与进入次数，网页 `/heatmap` 三维度同屏，深浅表示次数、多人同区块颜色叠加，支持标点 / 笔刷 / 画圆 / 橡皮擦。
+- **白名单模式**：开启后弃用计分板，改为「服务器白名单 + bot 绑定名单」把门，缓存未命中会顺着 SSE 实时询问 bot（3 秒超时回退）。
 
 ---
 
@@ -102,8 +107,13 @@ QQBot/
 ├─ tools/               附带工具（如 VC 运行库安装包）
 ├─ .env.example         配置模板（复制为 .env 填写；.env 不入库）
 ├─ logs/                按天滚动的运行日志（YYYY-MM-DD.log，不入库）
-└─ xiaona-mod/          Minecraft Fabric 服务端模组（Java）
-   └─ src/main/java/com/xiaona/  ·  src/main/resources/
+├─ xiaona-folia-plugin/  服务端桥插件（Paper / Leaves 1.21.11，现役）
+├─ xiaona-mod/           Fabric 版服务端模组（1.21.11，接口与插件一致）
+├─ xiaona-restart-plugin/  /xnrestart 关服重启插件（Paper 调度）
+├─ login-lobby-plugin/   登录服大厅插件（进服物品 / 禁止交互）
+├─ login-name-agent/     登录服 javaagent（放开原版用户名校验，支持中文ID）
+├─ deploy-login/         登录服部署脚本
+└─ web/home.html         公开服务器主页（访客首页，登录后变「进入控制台」）
 ```
 
 > **迁移**：整个 `QQBot/` 目录可直接复制到别处运行。`.env`、`config.json`、`data/`、`logs/`、`voice_cache/`、`web/`、`snowluma/` 都相对项目根定位，不写死盘符。`asr-venv/` 是 Python 虚拟环境，换机若基础 Python 路径不同需重建（不建也能启动，只是本地语音识别不可用）。
@@ -140,16 +150,37 @@ copy .env.example .env
 
 或 `npm start`。启动器会自动拉起 QQ 与 SnowLuma；**首次使用请在服务器桌面上的 QQ 扫码登录**，登录后 SnowLuma 自动注入，OneBot 端口随之上线。
 
-### 2) 服务端桥（Fabric mod）
+### 2) 服务端桥（Paper / Leaves 插件，或 Fabric mod）
+
+主服是 Paper / Leaves 时用插件版（不依赖 Fabric API）：
+
+```bash
+cd xiaona-folia-plugin
+gradle build        # 产物 build/libs/xiaona-folia-<版本>.jar
+```
+
+把 jar 放进服务端 `plugins/` 即可。插件**按模块装配**，启动日志会打印一张状态表：
+
+```
+===== 小钠模块状态 =====
+启用 8 项：基础（配置/事件/开关）、白名单、位置热力图、进服公告、事件监听、命令、PluxLogin 登录联动、HTTP 桥
+跳过 2 项：绑定计分板（白名单模式已接管）、Plan 查询（未安装 Plan）
+```
+
+联动对象（PluxLogin / HuskHomes / Plan / Paradigm）缺哪个就只跳过对应模块；PluxLogin 未就绪时 `/bridge/plux/*` 直接返回 404 并说明原因，不会返回半成品数据。
+
+Fabric 服务器仍可用 mod 版：
 
 ```bat
 cd xiaona-mod
 gradlew.bat build
 ```
 
-产物在 `xiaona-mod/build/libs/xiaona-mod-<版本>.jar`，连同 **Fabric API** 一起放进服务端 `mods/`。
+产物在 `xiaona-mod/build/libs/xiaona-mod-<版本>.jar`，连同 **Fabric API** 一起放进服务端 `mods/`。两种版本暴露的接口与配置结构完全一致。
 
-首次启动会生成 `config/xiaona/config.json`，把其中的 `bridge.secret` 填成与 `.env` 的 **`MC_BRIDGE_SECRET` 完全一致**（且 ≥ 32 位；不填则桥拒绝启动）。
+首次启动会生成 `config/xiaona/config.json`（插件版是 `plugins/Xiaona/config.json`），把其中的 `bridge.secret` 填成与 `.env` 的 **`MC_BRIDGE_SECRET` 完全一致**（且 ≥ 32 位；不填则桥拒绝启动）。
+
+登录服另有两个组件：`login-lobby-plugin`（大厅物品、禁止在大厅放方块）和 `login-name-agent`（`-javaagent`，把 `StringHelper#isValidPlayerName` 换成「1~16 个 Unicode 字母/数字/下划线」，中文名才进得了登录服）。
 
 ### 3) Linux 服务器（Ubuntu / Debian）一键部署
 
@@ -227,6 +258,9 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | `bridge` | `allowFrom` / `rateLimitPerMinute` | 来源白名单、注入限速 |
 | `http` | `sharePort` / `internalPort` / `mcPort` | 复用端口、MC 内部端口、MC 实际端口（0=自动） |
 | `board` | `enabled` / `title` | 未绑定玩家的侧边栏指引计分板 |
+| `whitelist` | `enabled` / `group` / `kickMessage` / `exempt` | 白名单模式：未绑定玩家按 `kickMessage` 踢出；缓存未命中顺 SSE 实时询问 bot（3 秒超时） |
+| `heatmap` | `enabled` / `saveSec` | 位置热力图：按玩家记录加载过的区块与进入次数，落盘存档 `data/xiaona-heatmap.json` |
+| `plux` | `enabled` / `apiUrl` / `secret` / `autoImportAuthme` | PluxLogin 登录联动（改密码 / 同步 QQ / 导入 AuthMe） |
 | `plan` | `enabled` / `url` / `user` / `password` | Plan 玩家数据插件（服务器本机访问） |
 
 ---
@@ -330,7 +364,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 ### 网页 QQ 客户端与兼容页
 
 - **`/qq`（必须登录）**：仿 QQ NT 的网页客户端。左侧会话来自机器人的内存收件箱——群聊/私聊收到的消息会实时出现，点开可看历史；在页面里发消息会用机器人 QQ 号真实发出。收件箱只在内存里（重启清空，会话上限 200、每会话 300 条），不落盘。未登录访问会 302 到 `/login`。
-- 页面内置置顶的「小钠」会话：跟小钠直聊（不经过 QQ，按**所有者**身份执行，`#命令`可用、支持语音，500 字、不限速）。原来的「私聊试用」入口 `/trial` 现在只是 302 跳到 `/qq`；面板内的「私聊试用」界面仍在，与网页里的「小钠」会话共用同一套身份与历史。
+- 页面内置置顶的「小钠」会话：跟小钠直聊（不经过 QQ，按**所有者**身份执行，`#命令`可用、支持语音、流式逐字返回，500 字、不限速）。原来的「私聊试用」入口 `/trial` 现在只是 302 跳到 `/qq`；面板内的「网页直聊」界面仍在，与网页里的「小钠」会话共用同一套身份与历史。
 - **不再提供免登录试用**：`/api/qq/*` 与 `/api/trial/chat` 都要求登录，未登录一律 401。
 - **老旧浏览器**：`web/index.html` 头部会用 ES5 探测 `async` / `?.` / `??` / `fetch` / `Promise`，任一不支持就自动 `location.replace('/legacy')`。`/legacy` 是纯 ES5 + XHR 的精简页（状态 / 登录 / 直聊；直聊同样要求登录），现代浏览器不受影响，照常使用完整面板。
 
