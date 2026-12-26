@@ -1,5 +1,7 @@
 # 小钠 QQ 机器人 · xiaona-bot
 
+> 可以给简幻欢使用
+
 基于**真实 QQ 账号**的群聊机器人，外加一个 **Minecraft Fabric 服务端模组**，把 QQ 群和游戏内聊天双向打通。
 
 - **本机（Windows）**：QQ 登录（SnowLuma / OneBot11，注入桌面 QQ）、AI 回复、联网搜索、语音、截图、网页控制面板、QQ ↔ 游戏ID 绑定、完整的命令系统。
