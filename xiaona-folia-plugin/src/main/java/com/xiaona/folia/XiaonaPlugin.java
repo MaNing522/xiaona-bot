@@ -68,6 +68,25 @@ public class XiaonaPlugin extends JavaPlugin {
         }
         mods.ok("基础（配置/事件/开关）");
 
+        // ---- 关闭玩家定位条（经验条位置）：主世界/下界/末地各自有 gamerule，逐个世界关掉 ----
+        if (config.disableLocatorBar) {
+            mods.run("关闭玩家定位条", () -> {
+                StringBuilder names = new StringBuilder();
+                for (org.bukkit.World w : Bukkit.getWorlds()) {
+                    try {
+                        w.setGameRule(org.bukkit.GameRule.LOCATOR_BAR, false);
+                        if (names.length() > 0) names.append("、");
+                        names.append(w.getName());
+                    } catch (Throwable e) {
+                        BotState.log("[定位条] " + w.getName() + " 设置失败：" + e.getMessage());
+                    }
+                }
+                BotState.log("🧭 已关闭玩家定位条（locator_bar=false）：" + (names.length() == 0 ? "无世界" : names));
+            });
+        } else {
+            mods.skip("关闭玩家定位条", "config.disableLocatorBar=false");
+        }
+
         int zh = ZhText.size();
         BotState.log(zh > 0
                 ? "🌏 中文语言表已就绪（" + zh + " 条）：死亡消息与成就播报会以中文推送。"

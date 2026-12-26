@@ -20,6 +20,8 @@ import java.util.List;
  */
 public class Config {
     public boolean enabled = true;
+    /** 关闭玩家定位条（经验条位置的 locator bar）；每个世界单独有 gamerule，启动时统一关掉 */
+    public boolean disableLocatorBar = true;
     public Bridge bridge = new Bridge();
     public Http http = new Http();
     public Plan plan = new Plan();
