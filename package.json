@@ -14,7 +14,7 @@
     "test:watch": "vitest"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.22.1"
   },
   "dependencies": {
     "dotenv": "^17.4.2",
