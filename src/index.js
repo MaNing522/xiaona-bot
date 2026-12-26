@@ -33,7 +33,6 @@ import { initBindings, startBind, answerCaptcha, unbind as unbindGame, listOf as
 import { transcribe, voiceDuration, asrEnabled, setAudioConverter } from './asr.js';
 import { config, reloadConfig, watchConfig } from './config.js';
 import * as chatCfg from './chatSettings.js';
-import { generate as licGenerate, revoke as licRevoke, list as licList, stats as licStats } from './licenseStore.js';
 import { initNotes, writeNote, readNote } from './notes.js';
 import { initQzone } from './qzone.js';
 import { recordIncoming, recordOutgoing } from './qqInbox.js';
@@ -80,7 +79,9 @@ const WS_URL = process.env.ONEBOT_WS || process.env.NAPCAT_WS || 'ws://127.0.0.1
 const WS_TOKEN = process.env.ONEBOT_TOKEN || process.env.NAPCAT_TOKEN || '';
 const SAVE_DIR = process.env.SAVE_DIR || path.join(ROOT, 'data');
 const RESTART_NOTICE_FILE = path.join(SAVE_DIR, 'restart-notice.json');
-// MC 桥（服务器侧插件）：桥接群号，以及是否把群消息转发进游戏
+// 赞赏码（收款二维码）：主页、#赞助、AI 工具共用这一张图
+const ZAN_FILE = path.join(ROOT, 'web', 'assets', 'zan.png');
+// MC 桥（服务器侧 mod）：桥接群号，以及是否把群消息转发进游戏
 const MC_BRIDGE_GROUP = String(process.env.MC_BRIDGE_GROUP || '');
 // 图片/表情转发进游戏：只发文字占位（游戏里要显示真图得靠客户端模组，已决定不做）
 const MC_BRIDGE_QQ_TO_MC = (process.env.MC_BRIDGE_QQ_TO_MC || 'true') !== 'false';
@@ -1082,6 +1083,18 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
     };
     return {
         search: (q) => (q ? getSearchContext(q, searchSettings().limit) : '没有提供搜索关键词。'),
+        // 赞赏码：把收款用的赞赏码图片发到当前会话（base64，SnowLuma 在容器里也能取到）
+        sendReward: async () => {
+            if (!fs.existsSync(ZAN_FILE)) return '赞赏码图片还没配置好（缺 web/assets/zan.png），先跟对方说暂时没有。';
+            if (!sendImage) return '当前场景发不了图片，让对方在 QQ 群里发「#赞助」拿赞赏码。';
+            try {
+                await sendImage(ZAN_FILE);
+                markSent('（发了赞赏码）');
+                return '已把赞赏码发到当前会话。它是**收款用的赞赏码**（赞助/打赏），不是登录码、验证码或加群码，别解释错。';
+            } catch (e) {
+                return `赞赏码发送失败：${e.message}`;
+            }
+        },
         // 模型决定要调工具时，把它自己写的那句话（"让我看看这张图""正在搜一下"）先发给用户
         notify: (text) => {
             const t = String(text || '').trim();
@@ -2021,47 +2034,21 @@ async function handleCommand(event, text) {
         case '/帮助':
             return sendReply(event, buildHelp(r, arg));
 
+        // 赞赏码：收款用的赞赏码图片（游戏里发不了图，提示去群里）
+        case '/赞助':
+        case '/赞赏':
+        case '/打赏': {
+            if (Array.isArray(event.__replySink) || String(convKey(event)).startsWith('mc:')) {
+                return sendReply(event, '游戏里发不了图片，去 QQ 群里发「#赞助」就能收到赞赏码。');
+            }
+            if (!fs.existsSync(ZAN_FILE)) return sendReply(event, '赞赏码还没配置好（缺 web/assets/zan.png）。');
+            return sendReply(event, [segImageB64(fs.readFileSync(ZAN_FILE))]);
+        }
+
         // 主人：从 GitHub 拉最新代码（直连不通会自动换镜像），成功后自动重启
         case '/更新':
         case '/拉更新':
             return doSelfUpdate(event, r);
-
-        // 卡密管理（所有者）：已从 MC 服插件迁到机器人本机
-        case '/卡密': {
-            if (r !== 'owner') return sendReply(event, '只有所有者可以使用卡密管理。');
-            const parts = arg.split(/\s+/).filter(Boolean);
-            const act = String(parts[0] || '').toLowerCase();
-            if (act === '生成' || act === 'generate' || act === 'gen') {
-                const times = Number(parts[1]);
-                if (!Number.isInteger(times) || times === 0 || times < -1) {
-                    return sendReply(event, '用法：#卡密 生成 <使用次数> [张数]（次数填 -1 = 不限，例如 #卡密 生成 -1 5）');
-                }
-                const count = parts[2] ? Number(parts[2]) : 1;
-                if (!Number.isInteger(count) || count < 1 || count > 1000) return sendReply(event, '张数应为 1~1000');
-                const codes = licGenerate(times, count, '');
-                return sendReply(event, [
-                    '已生成 ' + codes.length + ' 个卡密（每张 ' + (times < 0 ? '不限次数' : times + ' 次使用') + '）：',
-                    ...codes,
-                ].join('\n'));
-            }
-            if (act === '吊销' || act === 'revoke') {
-                if (!parts[1]) return sendReply(event, '用法：#卡密 吊销 <卡密>');
-                return sendReply(event, licRevoke(parts[1]) ? '已吊销该卡密，已绑定的设备同时解绑。' : '没找到这个卡密。');
-            }
-            if (act === '列表' || act === 'list' || !parts.length) {
-                const limit = parts[1] ? Math.min(1000, Math.max(1, Number(parts[1]) || 200)) : 200;
-                const st = licStats();
-                const rows = licList(limit).map((m) => {
-                    const times = m.total < 0 ? '不限次数' : `剩余 ${m.remaining}/${m.total}`;
-                    return `  ${m.id} · ${m.status} · ${times}${m.devices ? ' · ' + m.devices : ''}`;
-                });
-                return sendReply(event, [
-                    `[卡密] 共 ${st.size} 条（正常 ${st.ok} / 次数已用完 ${st.exhausted} / 已吊销 ${st.revoked}）`,
-                    ...rows,
-                ].join('\n'));
-            }
-            return sendReply(event, '用法：#卡密 生成 <使用次数> [张数] | #卡密 吊销 <卡密> | #卡密 列表');
-        }
 
         // 贴吧模式：所有者指定一个人，之后这个人的每句话都会被反击；所有者/群主可制止
         case '/贴吧模式': {

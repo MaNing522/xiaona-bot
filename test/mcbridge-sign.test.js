@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'crypto';
-import { signedHeaders, startMcBridge, bridgeTargetOf, planAvailableFrom, getBridgeCaps, mcServerOfBase } from '../src/mcbridge.js';
+import { signedHeaders, startMcBridge, bridgeTargetOf, planAvailableFrom, getBridgeCaps } from '../src/mcbridge.js';
 
 const SECRET = 's'.repeat(40);
 
@@ -123,17 +123,5 @@ describe('planAvailableFrom（服务器有没有 Plan）', () => {
 
   it('能力位默认返回空（未连桥时不误报）', () => {
     expect(getBridgeCaps()).toEqual({ plan: null, ban: null });
-  });
-});
-
-describe('mcServerOfBase（数据包桥目标 → MC 服务器 host/port）', () => {
-  it('从 http://host:port 解析出 MC 地址', () => {
-    expect(mcServerOfBase('http://1.2.3.4:43733')).toEqual({ host: '1.2.3.4', port: 43733 });
-  });
-  it('没写端口时回退 25565', () => {
-    expect(mcServerOfBase('example.com')).toEqual({ host: 'example.com', port: 25565 });
-  });
-  it('空地址返回 null', () => {
-    expect(mcServerOfBase('')).toBeNull();
   });
 });

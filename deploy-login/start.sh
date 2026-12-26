@@ -2,6 +2,7 @@
 JAVA="/usr/bin/jdk/jdk-25.0.2/bin/java"
 PUBLIC_PORT=43733
 MC_PORT=25566
+HTTP_PORT=25567
 MAIN_PORT=25568
 LOGIN_PORT=25569
 MAIN_MEM=8192
@@ -29,11 +30,11 @@ sed -i "s/^query.port=.*/query.port=${MAIN_PORT}/" server.properties
 sed -i "s/^server-port=.*/server-port=${LOGIN_PORT}/" login/server.properties
 
 if [ -f portmux.pid ]; then kill "$(cat portmux.pid)" 2>/dev/null; rm -f portmux.pid; fi
-${JAVA} -cp portmux.jar com.xiaona.PortMux "${PUBLIC_PORT}" 127.0.0.1 "${MC_PORT}" > logs/portmux.log 2>&1 &
+${JAVA} -cp portmux.jar com.xiaona.PortMux "${PUBLIC_PORT}" 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux.log 2>&1 &
 MUX_PID=$!
 echo "${MUX_PID}" > portmux.pid
 # 同时监听 25565，兼容服务商只映射默认 MC 端口的情况
-${JAVA} -cp portmux.jar com.xiaona.PortMux 25565 127.0.0.1 "${MC_PORT}" > logs/portmux-25565.log 2>&1 &
+${JAVA} -cp portmux.jar com.xiaona.PortMux 25565 127.0.0.1 "${MC_PORT}" 127.0.0.1 "${HTTP_PORT}" > logs/portmux-25565.log 2>&1 &
 MUX2_PID=$!
 echo "${MUX2_PID}" > portmux-25565.pid
 sleep 1
@@ -66,7 +67,7 @@ wait_done() {
     return 1
 }
 
-echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT}（纯 MC 转发，无 HTTP）"
+echo "[$(date '+%F %T')] 公开端口 ${PUBLIC_PORT} -> Velocity ${MC_PORT} / HTTP ${HTTP_PORT}"
 
 echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
 # 登录服单独守护：进程退出（崩溃 / 被 OOM 杀 / 被外部 kill）后 5 秒自动拉起。

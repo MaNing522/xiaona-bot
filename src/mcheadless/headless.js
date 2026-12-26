@@ -10,7 +10,6 @@ const { Vec3 } = require('vec3')
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
-const zlib = require('zlib')
 
 // 敏感配置放 config.json（已在 .gitignore，不进仓库），env 优先级更高
 const CONFIG_FILE = process.env.MC_CONFIG || path.join(__dirname, 'config.json')
@@ -198,14 +197,6 @@ function createBot () {
   // 注意：这里必须捕获本次连接自己的 client —— 换服/重连会把全局 bot 置空或换成新实例，
   // 旧实例的物理 tick 仍可能回调，读全局 bot._client 会直接崩（2026-11-21 踩过）。
   const client = bot._client
-  // 纯游戏数据包桥：主服插件（xiaona:bridge）↔ 小钠 MC 客户端
-  client.on('custom_payload', (packet) => {
-    if (!packet || packet.channel !== BRIDGE_CHANNEL) return
-    try {
-      const msg = bridgeReassemble(packet.data)
-      if (msg && myGen === connGen) handleBridgeMsg(msg)
-    } catch (e) { log('bridge payload error:', e.message) }
-  })
   let lastMoveKey = null
   let lastPosLook = null
   let lastPosLookAt = 0
@@ -434,7 +425,6 @@ function createBot () {
     log('disconnected:', reason)
     // 被 join/leave 换下来的旧实例：既不重连，也不碰新连接的状态
     if (myGen !== connGen) return
-    bridgeReset(reason)
     if (patrolTimer) clearTimeout(patrolTimer)
     patrolTimer = null
     flying = false
@@ -606,32 +596,6 @@ function markAuthed (how) {
   log(`auth ok (${how})`)
   recoverAfterSpawn()
   resumeMode()
-  // 登录服大厅：登录成功后要右键快捷栏里的下界之星才会被送到主服
-  setTimeout(tryEnterMainFromLobby, 1200)
-  setTimeout(tryEnterMainFromLobby, 3500)
-  setTimeout(tryEnterMainFromLobby, 6500)
-}
-
-/** 登录大厅 → 主服：选中「点击进入游戏」的下界之星并右键 */
-function tryEnterMainFromLobby () {
-  if (!bot || !bot.entity || authState !== 'done') return
-  let star = null
-  try {
-    star = bot.inventory.items().find((it) => {
-      if (!it || it.name !== 'nether_star') return false
-      const nm = String(it.customName || '')
-      return !nm || /点击进入游戏|进入主服/.test(nm)
-    })
-  } catch {}
-  if (!star) return
-  try {
-    const slot = (typeof star.slot === 'number' && star.slot >= 36 && star.slot <= 44) ? star.slot - 36 : 2
-    bot.setQuickBarSlot(slot)
-    setTimeout(() => {
-      try { if (bot && bot.entity) bot.activateItem() } catch {}
-    }, 250)
-    log('bridge: 检测到登录大厅下界之星，切换到主服（快捷栏 ' + (slot + 1) + '）')
-  } catch (e) { log('bridge: 切换主服失败:', e.message) }
 }
 
 // 死亡后会掉进出生点基岩井/海上出生点：先 /spawn 出来，再 /home 回工作区
@@ -3891,7 +3855,6 @@ function joinServer (address, portArg, versionArg) {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
   const old = bot
   connGen++ // 旧实例的 end 回调作废，也不会触发重连
-  bridgeReset('switch')
   bot = null
   resetTasks()
   if (old) {
@@ -3907,7 +3870,6 @@ function joinServer (address, portArg, versionArg) {
 function leaveServer () {
   wantConnect = false
   connGen++
-  bridgeReset('leave')
   lastMap = null
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
   const old = bot
@@ -4020,243 +3982,6 @@ function botState () {
   }
 }
 
-
-// ============================================================
-// 纯游戏数据包桥（xiaona:bridge）
-// 主服插件把游戏事件/请求响应打成 JSON → gzip → 16KB 分片，经 Minecraft 自定义数据包发下来；
-// 本进程再通过 127.0.0.1 控制口提供给机器人（mcbridge.js）：/bridge/stream（SSE）与 /bridge/*（RPC）。
-// 这样简幻欢实例不需要监听任何 HTTP 端口，也不需要对外开 Web 服务。
-// ============================================================
-const BRIDGE_CHANNEL = 'xiaona:bridge'
-const BRIDGE_CHUNK = 16000
-const bridgeState = {
-  ready: false,
-  version: '',
-  reassembly: new Map(),
-  pending: new Map(),
-  reqSeq: 1,
-  transferSeq: 1,
-  lastSeq: 0,
-  sse: new Set()
-}
-
-function bridgeReset (why) {
-  if (bridgeState.ready) log('bridge: 数据包通道已断开', why || '')
-  bridgeState.ready = false
-  bridgeState.reassembly.clear()
-  for (const [, p] of bridgeState.pending) {
-    clearTimeout(p.timer)
-    try { p.resolve({ status: 503, body: JSON.stringify({ ok: false, error: 'MC 客户端未连接到主服' }) }) } catch {}
-  }
-  bridgeState.pending.clear()
-  for (const c of [...bridgeState.sse]) sseClose(c)
-}
-
-function bridgeReassemble (buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 8 || buf.length > 33000) return null
-  const id = buf.readUInt32BE(0)
-  const idx = buf.readUInt16BE(4)
-  const total = buf.readUInt16BE(6)
-  if (!total || total > 4096 || idx >= total) return null
-  let tr = bridgeState.reassembly.get(id)
-  if (!tr) { tr = { total, parts: new Array(total), got: 0 }; bridgeState.reassembly.set(id, tr) }
-  if (tr.total !== total || tr.parts[idx]) { bridgeState.reassembly.delete(id); return null }
-  tr.parts[idx] = buf.subarray(8)
-  tr.got++
-  if (tr.got < tr.total) return null
-  bridgeState.reassembly.delete(id)
-  try {
-    const raw = zlib.gunzipSync(Buffer.concat(tr.parts))
-    return JSON.parse(raw.toString('utf8'))
-  } catch (e) {
-    log('bridge decode failed:', e.message)
-    return null
-  }
-}
-
-function bridgeSendRaw (obj) {
-  const client = bot && bot._client
-  if (!client || client.state !== 'play') return false
-  try {
-    const raw = zlib.gzipSync(Buffer.from(JSON.stringify(obj), 'utf8'))
-    const total = Math.max(1, Math.ceil(raw.length / BRIDGE_CHUNK))
-    bridgeState.transferSeq = (bridgeState.transferSeq % 0xffffffff) + 1
-    const id = bridgeState.transferSeq
-    for (let i = 0; i < total; i++) {
-      const part = raw.subarray(i * BRIDGE_CHUNK, Math.min(raw.length, (i + 1) * BRIDGE_CHUNK))
-      const hdr = Buffer.alloc(8)
-      hdr.writeUInt32BE(id, 0)
-      hdr.writeUInt16BE(i, 4)
-      hdr.writeUInt16BE(total, 6)
-      client.write('custom_payload', { channel: BRIDGE_CHANNEL, data: Buffer.concat([hdr, part]) })
-    }
-    return true
-  } catch (e) {
-    log('bridge send failed:', e.message)
-    return false
-  }
-}
-
-function sseWrite (c, text) {
-  if (c.closed) return
-  try { c.res.write(text) } catch { sseClose(c) }
-}
-
-function sseClose (c) {
-  if (!c || c.closed) return
-  c.closed = true
-  if (c.timer) clearTimeout(c.timer)
-  bridgeState.sse.delete(c)
-  try { c.res.end() } catch {}
-}
-
-function sseEvent (c, id, event, dataObj) {
-  let out = ''
-  if (id != null) out += `id: ${id}\n`
-  out += `event: ${event}\ndata: ${JSON.stringify(dataObj)}\n\n`
-  sseWrite(c, out)
-}
-
-function bridgeBroadcastSse (id, event, dataObj) {
-  for (const c of [...bridgeState.sse]) {
-    if (c.closed) continue
-    if (!c.active) { c.buffer.push([id, event, dataObj]); continue }
-    sseEvent(c, id, event, dataObj)
-  }
-}
-
-function handleBridgeMsg (msg) {
-  if (!msg || typeof msg !== 'object') return
-  if (msg.t === 'online') {
-    bridgeState.ready = true
-    bridgeState.version = String(msg.version || '')
-    log('bridge: 主服数据包通道已就绪', bridgeState.version)
-    return
-  }
-  if (msg.t === 'hello') {
-    bridgeState.ready = true
-    bridgeState.lastSeq = Number(msg.lastSeq) || 0
-    for (const c of [...bridgeState.sse]) {
-      if (c.active || c.closed) continue
-      if (c.timer) clearTimeout(c.timer)
-      try {
-        c.res.writeHead(200, {
-          'content-type': 'text/event-stream; charset=utf-8',
-          'cache-control': 'no-store',
-          'x-accel-buffering': 'no',
-          connection: 'keep-alive'
-        })
-        c.res.write('retry: 3000\n\n')
-        const hello = {
-          ok: true,
-          lastSeq: msg.lastSeq,
-          chatPrefix: msg.chatPrefix,
-          privateCommand: msg.privateCommand
-        }
-        c.res.write(`event: hello\ndata: ${JSON.stringify(hello)}\n\n`)
-        c.active = true
-        for (const [id, ev, data] of c.buffer) sseEvent(c, id, ev, data)
-        c.buffer.length = 0
-      } catch { sseClose(c) }
-    }
-    return
-  }
-  if (msg.t === 'gap') {
-    bridgeBroadcastSse(null, 'gap', { gap: true })
-    return
-  }
-  if (msg.t === 'event' && msg.event) {
-    const ev = msg.event
-    const seq = Number(ev.seq)
-    if (Number.isFinite(seq)) bridgeState.lastSeq = seq
-    bridgeBroadcastSse(Number.isFinite(seq) ? seq : null, ev.type || 'message', ev)
-    return
-  }
-  if (msg.t === 'res') {
-    const p = bridgeState.pending.get(msg.id)
-    if (!p) return
-    bridgeState.pending.delete(msg.id)
-    clearTimeout(p.timer)
-    try { p.resolve({ status: Number(msg.status) || 200, body: String(msg.body ?? '') }) } catch {}
-  }
-}
-
-function pickBridgeHeaders (headers) {
-  const out = {}
-  for (const k of ['x-xiaona-ts', 'x-xiaona-nonce', 'x-xiaona-sig', 'x-xiaona-from']) {
-    if (headers && headers[k] != null) out[k] = String(headers[k])
-  }
-  return out
-}
-
-function handleBridgeStreamReq (req, res) {
-  if (!bridgeState.ready) {
-    const body = JSON.stringify({ ok: false, error: 'MC 客户端未连接到主服（数据包桥未就绪）' })
-    res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-    return res.end(body)
-  }
-  const c = { res, active: false, buffer: [], closed: false, timer: null }
-  bridgeState.sse.add(c)
-  req.on('close', () => sseClose(c))
-  res.on('close', () => sseClose(c))
-  res.on('error', () => sseClose(c))
-  const since = Number(req.headers['last-event-id']) || 0
-  c.timer = setTimeout(() => {
-    if (c.active || c.closed) return
-    c.closed = true
-    bridgeState.sse.delete(c)
-    try {
-      res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ ok: false, error: '主服插件没有响应事件订阅' }))
-    } catch {}
-  }, 5000)
-  const ok = bridgeSendRaw({ t: 'stream', headers: pickBridgeHeaders(req.headers), since })
-  if (!ok) {
-    sseClose(c)
-    try {
-      res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ ok: false, error: '数据包发送失败' }))
-    } catch {}
-  }
-}
-
-function handleBridgeApiReq (req, res, url, send) {
-  const chunks = []
-  let size = 0
-  req.on('data', (c) => { size += c.length; if (size <= 2 * 1024 * 1024) chunks.push(c) })
-  req.on('end', () => {
-    if (!bridgeState.ready) return send(res, 503, { ok: false, error: 'MC 客户端未连接到主服（数据包桥未就绪）' })
-    const id = bridgeState.reqSeq++
-    const body = Buffer.concat(chunks).toString('utf8')
-    const p = new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        bridgeState.pending.delete(id)
-        resolve({ status: 504, body: JSON.stringify({ ok: false, error: '数据包桥响应超时' }) })
-      }, 30000)
-      bridgeState.pending.set(id, { resolve, timer })
-    })
-    const ok = bridgeSendRaw({
-      t: 'req',
-      id,
-      method: req.method,
-      path: url.pathname + url.search,
-      headers: pickBridgeHeaders(req.headers),
-      body
-    })
-    if (!ok) {
-      const ent = bridgeState.pending.get(id)
-      if (ent) { clearTimeout(ent.timer); bridgeState.pending.delete(id) }
-      return send(res, 503, { ok: false, error: '数据包发送失败' })
-    }
-    p.then((r) => {
-      try {
-        res.writeHead(r.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-        res.end(r.body)
-      } catch {}
-    })
-  })
-}
-
 function listenControl () {
   const port = Number(process.env.MC_CTL_PORT || 2319)
   const send = (res, code, obj) => {
@@ -4268,13 +3993,6 @@ function listenControl () {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (req.method === 'GET' && url.pathname === '/state') {
       return send(res, 200, botState())
-    }
-    // 本机机器人（mcbridge.js）的数据包桥入口：只监听 127.0.0.1
-    if (req.method === 'GET' && url.pathname === '/bridge/stream') {
-      return handleBridgeStreamReq(req, res)
-    }
-    if (url.pathname.startsWith('/bridge/')) {
-      return handleBridgeApiReq(req, res, url, send)
     }
     if (url.pathname === '/cmd') {
       const collect = req.method === 'GET'

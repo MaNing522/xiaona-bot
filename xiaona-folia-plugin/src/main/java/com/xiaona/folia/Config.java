@@ -21,6 +21,7 @@ import java.util.List;
 public class Config {
     public boolean enabled = true;
     public Bridge bridge = new Bridge();
+    public Http http = new Http();
     public Plan plan = new Plan();
     public Board board = new Board();
     public Whitelist whitelist = new Whitelist();
@@ -66,7 +67,6 @@ public class Config {
     public static class Bridge {
         public boolean enabled = true;
         public String secret = "";            // 必填，至少 32 字符；为空则桥不启动（fail-closed）
-        public String player = "xiaona";       // 允许作为数据包桥连接的玩家名（小钠的 MC 客户端账号）
         public List<String> allowFrom = new ArrayList<>(); // 允许来源 IP，空 = 不限制
         public int timestampWindowSec = 300;  // 签名时间戳容差（秒）
         public String chatPrefix = "[MC]";    // 事件里游戏聊天的前缀
@@ -84,6 +84,12 @@ public class Config {
                 "title", "bossbar", "particle", "playsound", "stopsound", "spectate", "tag",
                 "team", "scoreboard", "recipe", "advancement", "place", "random", "seed", "list", "data"));
         public int commandRateLimitPerMinute = 30;
+    }
+
+    /** 桥的监听地址：由 portmux 把对外端口的 HTTP 流量转到这个本机端口 */
+    public static class Http {
+        public String host = "127.0.0.1";
+        public int port = 25567;
     }
 
     /** Plan 玩家分析插件：面板端口不对外开放，由桥在服务器本机去取 */
@@ -132,8 +138,6 @@ public class Config {
         if (bridge == null) bridge = new Bridge();
         if (bridge.secret == null) bridge.secret = "";
         bridge.secret = bridge.secret.trim();
-        if (bridge.player == null || bridge.player.isBlank()) bridge.player = "xiaona";
-        bridge.player = bridge.player.trim();
         if (bridge.allowFrom == null) bridge.allowFrom = new ArrayList<>();
         if (bridge.chatPrefix == null) bridge.chatPrefix = "[MC]";
         if (bridge.privateCommand == null || bridge.privateCommand.isBlank()) bridge.privateCommand = "xn";
@@ -154,6 +158,11 @@ public class Config {
             bridge.allowCommands.add("data");
         }
         if (bridge.commandRateLimitPerMinute < 0) bridge.commandRateLimitPerMinute = 30;
+
+        if (http == null) http = new Http();
+        if (http.host == null || http.host.isBlank()) http.host = "127.0.0.1";
+        http.host = http.host.trim();
+        if (http.port <= 0 || http.port > 65535) http.port = 25567;
 
         if (plan == null) plan = new Plan();
         if (plan.url == null || plan.url.isBlank()) plan.url = "http://127.0.0.1:8804";

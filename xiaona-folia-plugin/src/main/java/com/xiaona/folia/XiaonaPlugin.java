@@ -22,16 +22,16 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 小钠桥 Paper/Leaves 插件入口。
+ * 小钠桥 Folia/Paper 插件入口。
  *
- * 插件不监听任何 HTTP 端口：机器人本机的 MC 客户端以玩家身份进主服，
- * 双方通过 Minecraft 自定义数据包通道（xiaona:bridge）交换事件与指令。
+ * 机器人（Node）仍跑在别处：它主动调用本插件的 HTTP 接口，并挂着 SSE 长连接收游戏事件。
+ * 插件只做"MC 服务器侧的桥"，不做端口复用 —— 对外端口的 HTTP 转发由 start.sh 里的 portmux.jar 负责。
  */
 public class XiaonaPlugin extends JavaPlugin {
     private Config config;
     private RuntimeToggles toggles;
     private McEvents events;
-    private BridgeChannel bridge;
+    private BridgeServer bridge;
     private BindBoard bindBoard;
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
@@ -79,7 +79,6 @@ public class XiaonaPlugin extends JavaPlugin {
             mods.run("白名单", () -> {
                 whitelistGate = new WhitelistGate(this, config.whitelist);
                 whitelistGate.setEvents(events);
-                whitelistGate.setStore(getDataFolder().toPath().resolve("data").resolve("whitelist.json"));
             });
         } else {
             mods.skip("白名单", "config.whitelist.enabled=false");
@@ -124,17 +123,13 @@ public class XiaonaPlugin extends JavaPlugin {
         reportOptional(mods, "Plan 查询", "Plan");
         reportOptional(mods, "Paradigm 封禁", "Paradigm");
 
-        // ---- 纯游戏数据包桥（不监听任何端口；起不来要显式记失败）----
-        if (config.bridge == null || !config.bridge.enabled) {
-            mods.skip("数据包桥（纯游戏协议）", "config.bridge.enabled=false");
-        } else {
-            mods.run("数据包桥（纯游戏协议）", () -> {
-                bridge = new BridgeChannel(this, getPluginMeta().getVersion(), config, events, toggles,
-                        bindBoard, whitelistGate, positions);
-                if (!bridge.start()) throw new IllegalStateException("数据包桥启动失败（检查 bridge.secret）");
-                bridge.logCapabilities();
-            });
-        }
+        // ---- HTTP 桥（核心出口，起不来要显式记失败）----
+        mods.run("HTTP 桥", () -> {
+            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
+                    bindBoard, whitelistGate, positions);
+            bridge.start(config.http.host, config.http.port);
+            bridge.logCapabilities();
+        });
 
         // ---- 启动后收尾 ----
         if (whitelistGate != null && whitelistGate.enabled()) whitelistGate.onServerStarted();
@@ -224,7 +219,6 @@ public class XiaonaPlugin extends JavaPlugin {
         if (bindBoard != null) bindBoard.onJoin(p);
         if (positions != null) track(p);
         if (announce && motd != null) motd.sendJoin(p);
-        if (bridge != null) bridge.onPlayerJoin(p);
         RuntimeToggles t = toggles;
         if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
             events.join(p.getName(), p.isOp(), realIpOf(p));
@@ -234,7 +228,6 @@ public class XiaonaPlugin extends JavaPlugin {
     public void onPlayerQuit(Player p, boolean announce) {
         if (p == null) return;
         cancelTrack(p);
-        if (bridge != null) bridge.onPlayerQuit(p);
         RuntimeToggles t = toggles;
         if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
             events.leave(p.getName(), p.isOp());
@@ -374,10 +367,13 @@ public class XiaonaPlugin extends JavaPlugin {
     }
 
     private String statusLine() {
-        String net = bridge != null && bridge.isRunning() ? bridge.statusLine() : "数据包桥未启动";
+        String net;
+        if (bridge != null && bridge.isRunning()) net = "监听 127.0.0.1:" + bridge.boundPort();
+        else net = "未启动";
         return "[小钠桥] 整机: " + (toggles.enabled ? "开" : "关")
                 + " | " + net
                 + " | 在线: " + (events == null ? 0 : events.playerCount())
+                + " | 本机连接: " + (events != null && events.streamClients() > 0 ? "已连接" : "未连接")
                 + " | 白名单模式: " + (whitelistGate != null && whitelistGate.enabled() ? "开" : "关")
                 + " | 私聊命令: /xn";
     }
@@ -386,6 +382,6 @@ public class XiaonaPlugin extends JavaPlugin {
     public McEvents events() { return events; }
     public RuntimeToggles toggles() { return toggles; }
     public WhitelistGate whitelistGate() { return whitelistGate; }
-    public BridgeChannel bridge() { return bridge; }
+    public BridgeServer bridge() { return bridge; }
     public PositionHistory positions() { return positions; }
 }

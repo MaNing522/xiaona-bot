@@ -4,31 +4,23 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.sun.net.httpserver.Headers;
-import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpPrincipal;
+import com.sun.net.httpserver.HttpServer;
 import org.bukkit.BanEntry;
 import org.bukkit.BanList;
 import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.plugin.messaging.Messenger;
-import org.bukkit.plugin.messaging.PluginMessageListener;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,30 +30,33 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 /**
- * 纯游戏内数据包桥（不再监听任何 HTTP 端口）。
+ * 桥的 HTTP 宿主（监听 127.0.0.1:25567，HTTP 串流经 portmux 从对外端口转进来）。
  *
- * <p>机器人本机的小钠 MC 客户端（{@code bridge.player}，默认 xiaona）以玩家身份进主服，
- * 双方通过 Minecraft 自定义数据包通道 {@code xiaona:bridge} 交换 JSON：
- * <ul>
- *   <li>游戏事件（聊天/进出服/死亡/成就/私聊）→ 实时发给小钠客户端；</li>
- *   <li>机器人请求（注入文本 / 执行命令 / 同步白名单 / 查询状态等）→ 走同一条数据包通道，</li>
- *   <li>消息统一 gzip 压缩后按 16KB 分片，包内带 4 字节传输号 + 2 字节序号/总数。</li>
- * </ul>
- * 请求签名仍沿用 {@link BridgeAuth}（HMAC-SHA256）；接收端只认配置的桥玩家，签名不对直接拒绝。
+ * 接口与 Fabric 版保持一致，机器人 src/mcbridge.js 无需改动：
+ *   GET  /bridge/stream   SSE 事件流
+ *   POST /bridge/send     把文本注入游戏
+ *   GET  /bridge/players  在线玩家 + OP + 维度
+ *   GET  /bridge/positions 玩家加载过的区块
+ *   POST /bridge/player   取 Plan 面板里某个玩家的数据
+ *   POST /bridge/bindcheck 回"某个玩家是否已绑定"
+ *   POST /bridge/whitelist 推"谁绑定了游戏ID"
+ *   POST /bridge/whitelist_response 回答白名单实时询问
+ *   POST /bridge/command  以控制台身份执行一条游戏命令（allowCommands 含 * 时不限）
+ *   POST /bridge/suggest  拉取命令补全（等同在控制台按 Tab）
+ *   POST /bridge/ban      同步封禁名单
+ *   GET  /bridge/bans     读取封禁名单
+ *   GET  /bridge/status   版本、玩家数、开关、封禁来源 / Plan 可用性
  */
-public class BridgeChannel {
-    public static final String CHANNEL = "xiaona:bridge";
-    private static final int CHUNK_BYTES = 16000;
+public class BridgeServer {
+    private static final long HEARTBEAT_MS = 10_000L;
+    private static final int MAX_BODY = 64 * 1024;
     private static final int MAX_TEXT = 2000;
     private static final int MAX_TARGETS = 64;
     private static final int MAX_PLAN_BODY = 8 * 1024 * 1024;
@@ -91,26 +86,15 @@ public class BridgeChannel {
     private final PositionHistory positions;
     private final PlanAvailability planAvail;
 
-    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "xiaona-channel-worker");
-        t.setDaemon(true);
-        return t;
-    });
-    private final AtomicInteger outTransferId = new AtomicInteger();
-    private final Map<Integer, IncomingTransfer> incoming = new ConcurrentHashMap<>();
-    private final Object streamLock = new Object();
-    private volatile boolean started = false;
-    private volatile Player bridgePlayer;
-    private volatile Player streamPlayer;
-    private volatile PluginMessageListener listener;
-
+    private volatile HttpServer server;
+    private volatile boolean running = false;
     private final AtomicInteger windowCount = new AtomicInteger();
     private volatile long windowStart = System.currentTimeMillis();
     private final AtomicInteger cmdCount = new AtomicInteger();
     private volatile long cmdWindowStart = System.currentTimeMillis();
 
-    public BridgeChannel(Plugin plugin, String version, Config cfg, McEvents events, RuntimeToggles toggles,
-                         BindBoard board, WhitelistGate whitelistGate, PositionHistory positions) {
+    public BridgeServer(Plugin plugin, String version, Config cfg, McEvents events, RuntimeToggles toggles,
+                        BindBoard board, WhitelistGate whitelistGate, PositionHistory positions) {
         this.plugin = plugin;
         this.version = version;
         this.cfg = cfg;
@@ -125,14 +109,11 @@ public class BridgeChannel {
         this.planAvail = new PlanAvailability(plugin, this.pcfg);
     }
 
-    public boolean isRunning() { return started; }
+    public boolean isRunning() { return server != null; }
 
-    public String statusLine() {
-        Player bp = bridgePlayer;
-        Player sp = streamPlayer;
-        if (bp == null || !bp.isOnline()) return "数据包桥：等待小钠客户端进主服（通道 " + CHANNEL + "）";
-        if (sp == null) return "数据包桥：小钠客户端已进服（" + bp.getName() + "），尚未订阅事件";
-        return "数据包桥：已连接（" + bp.getName() + "，纯游戏协议）";
+    public int boundPort() {
+        HttpServer s = server;
+        return s == null ? 0 : s.getAddress().getPort();
     }
 
     public void logCapabilities() {
@@ -146,429 +127,94 @@ public class BridgeChannel {
         }
     }
 
-    public boolean start() {
-        if (started) return true;
+    public boolean start(String host, int port) {
+        if (server != null) return true;
         if (bcfg == null || !bcfg.enabled) {
-            BotState.log("桥已关闭（config.json 的 bridge.enabled=false），未启用数据包桥。");
+            BotState.log("桥已关闭（config.json 的 bridge.enabled=false），未启动监听。");
             return false;
         }
         if (!auth.secretValid()) {
             BotState.error("桥未启动：bridge.secret 未配置或短于 " + BridgeAuth.MIN_SECRET_LEN + " 个字符。");
-            BotState.log("👉 把机器人 .env 里的 MC_BRIDGE_SECRET（至少 32 字符）填进 plugins/Xiaona/config.json 的 bridge.secret。");
+            BotState.log("👉 把机器人 .env 里的 MC_BRIDGE_SECRET（至少 32 字符）填进 plugins/xiaona/config.json 的 bridge.secret。");
             return false;
         }
+        try { System.setProperty("sun.net.httpserver.nodelay", "true"); } catch (Exception ignored) {}
+
+        String h = host == null || host.isBlank() ? "127.0.0.1" : host.trim();
+        int p = Math.max(port, 0);
+        HttpServer hs;
         try {
-            Messenger m = Bukkit.getServer().getMessenger();
-            m.registerOutgoingPluginChannel(plugin, CHANNEL);
-            listener = (channel, player, message) -> {
-                try { onPayload(player, message); }
-                catch (Throwable t) { BotState.error("[桥] 处理数据包失败：" + t); }
-            };
-            m.registerIncomingPluginChannel(plugin, CHANNEL, listener);
-        } catch (Throwable t) {
-            BotState.error("注册数据包通道失败：" + t);
-            return false;
+            hs = HttpServer.create(new InetSocketAddress(h, p), 0);
+        } catch (IOException e) {
+            BotState.error("桥监听 " + h + ":" + p + " 失败（" + e.getMessage() + "），改用随机端口。");
+            try {
+                hs = HttpServer.create(new InetSocketAddress(h, 0), 0);
+            } catch (IOException e2) {
+                BotState.error("桥启动失败：" + e2.getMessage());
+                return false;
+            }
         }
-        events.setPushHook(this::onGameEvent);
-        started = true;
-        BotState.log("🛰️ 数据包桥已就绪：通道 " + CHANNEL + "（纯游戏协议，不监听任何端口）");
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            if (isBridgePlayer(p)) { onPlayerJoin(p); break; }
-        }
+
+        hs.createContext("/bridge/stream", ex -> route(ex, this::handleStream));
+        hs.createContext("/bridge/send", ex -> route(ex, this::handleSend));
+        hs.createContext("/bridge/players", ex -> route(ex, this::handlePlayers));
+        hs.createContext("/bridge/positions", ex -> route(ex, this::handlePositions));
+        hs.createContext("/bridge/homes", ex -> route(ex, this::handleHomes));
+        hs.createContext("/bridge/plux/account", ex -> route(ex, this::handlePluxAccount));
+        hs.createContext("/bridge/plux/password", ex -> route(ex, this::handlePluxPassword));
+        hs.createContext("/bridge/plux/qq", ex -> route(ex, this::handlePluxQQ));
+        hs.createContext("/bridge/plux/import-authme", ex -> route(ex, this::handlePluxImportAuthme));
+        hs.createContext("/bridge/player", ex -> route(ex, this::handlePlanPlayer));
+        hs.createContext("/bridge/bindcheck", ex -> route(ex, this::handleBindCheck));
+        hs.createContext("/bridge/whitelist", ex -> route(ex, this::handleWhitelist));
+        hs.createContext("/bridge/whitelist_response", ex -> route(ex, this::handleWhitelistResponse));
+        hs.createContext("/bridge/command", ex -> route(ex, this::handleCommand));
+        hs.createContext("/bridge/suggest", ex -> route(ex, this::handleSuggest));
+        hs.createContext("/bridge/ban", ex -> route(ex, this::handleBan));
+        hs.createContext("/bridge/bans", ex -> route(ex, this::handleBans));
+        hs.createContext("/bridge/status", ex -> route(ex, this::handleStatus));
+        hs.createContext("/", ex -> route(ex, this::handleNotFound));
+        hs.setExecutor(new ThreadPoolExecutor(4, 32, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "xiaona-bridge");
+                    t.setDaemon(true);
+                    return t;
+                }));
+        hs.start();
+        this.server = hs;
+        this.running = true;
+
+        BotState.log("🌉 桥已就绪: http://" + h + ":" + hs.getAddress().getPort() + "（经 portmux 对外提供）");
         return true;
     }
 
     public void stop() {
-        started = false;
-        try { events.setPushHook(null); } catch (Exception ignored) {}
-        PluginMessageListener l = listener;
-        listener = null;
-        if (l != null) {
-            try { Bukkit.getServer().getMessenger().unregisterIncomingPluginChannel(plugin, CHANNEL, l); } catch (Exception ignored) {}
-        }
-        try { Bukkit.getServer().getMessenger().unregisterOutgoingPluginChannel(plugin, CHANNEL); } catch (Exception ignored) {}
-        synchronized (streamLock) {
-            if (streamPlayer != null) {
-                try { events.removeStreamClient(); } catch (Exception ignored) {}
-                streamPlayer = null;
-            }
-        }
-        bridgePlayer = null;
-        workers.shutdownNow();
+        running = false;
+        HttpServer s = server;
+        server = null;
+        if (s != null) s.stop(0);
     }
 
-    // ---------- 玩家进出 ----------
-    private boolean isBridgePlayer(Player p) {
-        if (p == null || bcfg == null) return false;
-        String want = bcfg.player == null || bcfg.player.isBlank() ? "xiaona" : bcfg.player.trim();
-        return p.getName() != null && p.getName().equalsIgnoreCase(want);
-    }
-
-    public void onPlayerJoin(Player p) {
-        if (!isBridgePlayer(p)) return;
-        bridgePlayer = p;
-        BotState.log("[桥] 小钠客户端已进入主服（" + p.getName() + "），数据包通道可用");
-        JsonObject online = new JsonObject();
-        online.addProperty("t", "online");
-        online.addProperty("version", version);
-        sendObj(p, online);
-    }
-
-    public void onPlayerQuit(Player p) {
-        if (p == null) return;
-        synchronized (streamLock) {
-            if (streamPlayer != null && streamPlayer.getUniqueId().equals(p.getUniqueId())) {
-                streamPlayer = null;
-                try { events.removeStreamClient(); } catch (Exception ignored) {}
-                BotState.log("[桥] 事件订阅已断开（" + p.getName() + " 离开主服）");
-            }
-        }
-        if (bridgePlayer != null && bridgePlayer.getUniqueId().equals(p.getUniqueId())) {
-            bridgePlayer = null;
-        }
-    }
-
-    // ---------- 收包 / 分片重组 ----------
-    private static final class IncomingTransfer {
-        final int total;
-        final byte[][] parts;
-        int got = 0;
-        IncomingTransfer(int total) { this.total = total; this.parts = new byte[total][]; }
-    }
-
-    private void onPayload(Player sender, byte[] data) {
-        if (!isBridgePlayer(sender)) return;
-        JsonObject msg = decode(data);
-        if (msg == null) return;
-        String t = opt(msg, "t");
-        if ("req".equals(t)) handleReq(sender, msg);
-        else if ("stream".equals(t)) handleStream(sender, msg);
-        else if ("ping".equals(t)) {
-            JsonObject pong = new JsonObject();
-            pong.addProperty("t", "pong");
-            sendObj(sender, pong);
-        }
-    }
-
-    private JsonObject decode(byte[] data) {
-        if (data == null || data.length < 8 || data.length > 33000) return null;
-        ByteBuffer bb = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN);
-        int id = bb.getInt();
-        int idx = bb.getShort() & 0xFFFF;
-        int total = bb.getShort() & 0xFFFF;
-        if (total < 1 || total > 4096 || idx >= total) return null;
-        byte[] part = new byte[data.length - 8];
-        bb.get(part);
-        synchronized (incoming) {
-            IncomingTransfer tr = incoming.computeIfAbsent(id, k -> new IncomingTransfer(total));
-            if (tr.total != total || tr.parts[idx] != null) {
-                incoming.remove(id);
-                return null;
-            }
-            tr.parts[idx] = part;
-            tr.got++;
-            if (tr.got < tr.total) return null;
-            incoming.remove(id);
-            int len = 0;
-            for (byte[] p : tr.parts) len += p.length;
-            byte[] all = new byte[len];
-            int off = 0;
-            for (byte[] p : tr.parts) { System.arraycopy(p, 0, all, off, p.length); off += p.length; }
-            try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(all))) {
-                byte[] raw = in.readAllBytes();
-                return JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
-            } catch (Exception e) {
-                BotState.error("[桥] 解包失败：" + e.getMessage());
-                return null;
-            }
-        }
-    }
-
-    private void sendObj(Player p, JsonObject obj) {
-        if (p == null || !p.isOnline()) return;
-        byte[] raw;
-        try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            try (GZIPOutputStream gz = new GZIPOutputStream(bos)) {
-                gz.write(obj.toString().getBytes(StandardCharsets.UTF_8));
-            }
-            raw = bos.toByteArray();
-        } catch (Exception e) {
-            return;
-        }
-        int total = Math.max(1, (raw.length + CHUNK_BYTES - 1) / CHUNK_BYTES);
-        int tid = outTransferId.incrementAndGet();
-        for (int i = 0; i < total; i++) {
-            final int off = i * CHUNK_BYTES;
-            final int len = Math.min(CHUNK_BYTES, raw.length - off);
-            final int partIdx = i;
-            ByteBuffer bb = ByteBuffer.allocate(8 + len).order(ByteOrder.BIG_ENDIAN);
-            bb.putInt(tid).putShort((short) partIdx).putShort((short) total).put(raw, off, len);
-            final byte[] packet = bb.array();
-            Sched.global(plugin, () -> {
-                try {
-                    if (plugin.isEnabled() && p.isOnline()) p.sendPluginMessage(plugin, CHANNEL, packet);
-                } catch (Exception ignored) {}
-            });
-        }
-    }
-
-    // ---------- 事件推送 ----------
-    private void onGameEvent(McEvents.Event e) {
-        Player sp = streamPlayer;
-        if (sp == null || !sp.isOnline()) return;
-        JsonObject m = new JsonObject();
-        m.addProperty("t", "event");
-        m.add("event", GSON.toJsonTree(eventJson(e)));
-        sendObj(sp, m);
-    }
-
-    private void sendHello(Player p) {
-        JsonObject m = new JsonObject();
-        m.addProperty("t", "hello");
-        m.addProperty("lastSeq", events.lastSeq());
-        m.addProperty("chatPrefix", bcfg.chatPrefix);
-        m.addProperty("privateCommand", bcfg.privateCommand);
-        sendObj(p, m);
-    }
-
-    private void handleStream(Player sender, JsonObject msg) {
-        JsonObject headers = msg.has("headers") && msg.get("headers").isJsonObject()
-                ? msg.getAsJsonObject("headers") : new JsonObject();
-        String err = verifyHeaders(sender.getAddress(), headers, "");
-        if (err != null) {
-            BotState.error("[桥] 拒绝来自 " + sender.getName() + " 的事件订阅：" + err);
-            return;
-        }
-        long since = 0;
-        try {
-            if (msg.has("since") && !msg.get("since").isJsonNull()) since = msg.get("since").getAsLong();
-        } catch (Exception ignored) {}
-        synchronized (streamLock) {
-            if (streamPlayer == null) {
-                if (!events.addStreamClient(bcfg.maxStreamClients)) {
-                    BotState.error("[桥] 事件订阅数已达上限 " + bcfg.maxStreamClients + "，拒绝新订阅");
-                    return;
-                }
-            }
-            streamPlayer = sender;
-        }
-        long cur = events.lastSeq();
-        long from;
-        if (since <= 0) {
-            from = cur;
-        } else if (since > cur) {
-            BotState.log("[桥] 客户端事件序号 " + since + " 大于服务端当前 " + cur + "（服务端重启过），已从当前位置重新对齐。");
-            from = cur;
-        } else {
-            if (since < events.firstSeq() - 1) {
-                JsonObject gap = new JsonObject();
-                gap.addProperty("t", "gap");
-                sendObj(sender, gap);
-            }
-            from = since;
-        }
-        sendHello(sender);
-        for (McEvents.Event e : events.after(from)) {
-            JsonObject m = new JsonObject();
-            m.addProperty("t", "event");
-            m.add("event", GSON.toJsonTree(eventJson(e)));
-            sendObj(sender, m);
-        }
-    }
-
-    private static Map<String, Object> eventJson(McEvents.Event e) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("seq", e.seq);
-        m.put("type", e.type);
-        m.put("player", e.player);
-        m.put("text", e.text);
-        m.put("time", e.time);
-        m.put("op", e.op);
-        if (e.ip != null && !e.ip.isEmpty()) m.put("ip", e.ip);
-        return m;
-    }
-
-    // ---------- 请求分发（类 HTTP 语义，但只走数据包通道） ----------
-    private static final class Resp {
-        final int status;
-        final String body;
-        Resp(int status, String body) { this.status = status; this.body = body == null ? "" : body; }
-    }
-
-    private void handleReq(Player sender, JsonObject msg) {
-        int id = 0;
-        try { if (msg.has("id")) id = msg.get("id").getAsInt(); } catch (Exception ignored) {}
-        String method = opt(msg, "method");
-        String path = opt(msg, "path");
-        String body = "";
-        try {
-            if (msg.has("body") && !msg.get("body").isJsonNull()) body = msg.get("body").getAsString();
-        } catch (Exception ignored) {}
-        final String bodyF = body == null ? "" : body;
-        JsonObject headers = msg.has("headers") && msg.get("headers").isJsonObject()
-                ? msg.getAsJsonObject("headers") : new JsonObject();
-        String ip = realIpOf(sender);
-        String err = auth.verify(ip, hget(headers, "X-Xiaona-Ts"), hget(headers, "X-Xiaona-Nonce"),
-                hget(headers, "X-Xiaona-Sig"), bodyF);
-        if (err != null) {
-            BotState.error("[桥] 拒绝来自 " + sender.getName() + " 的 " + path + "：" + err);
-            sendRes(sender, id, 401, GSON.toJson(Map.of("ok", false, "error", err)));
-            return;
-        }
-        final String methodF = method == null || method.isBlank() ? "GET" : method;
-        final String pathF = path;
-        final int reqId = id;
-        final JsonObject headersF = headers;
-        workers.submit(() -> {
-            Resp r;
-            try {
-                r = dispatch(sender, methodF, pathF, headersF, bodyF);
-            } catch (Throwable t) {
-                r = new Resp(500, GSON.toJson(Map.of("ok", false, "error", String.valueOf(t.getMessage()))));
-            }
-            sendRes(sender, reqId, r.status, r.body);
-        });
-    }
-
-    private void sendRes(Player p, int id, int status, String body) {
-        JsonObject out = new JsonObject();
-        out.addProperty("t", "res");
-        out.addProperty("id", id);
-        out.addProperty("status", status);
-        out.addProperty("body", body == null ? "" : body);
-        sendObj(p, out);
-    }
-
+    // ---------- 路由 ----------
     private interface Handler { void handle(HttpExchange ex, String body) throws IOException; }
 
-    private Handler handlerFor(String path) {
-        if (path == null) return null;
-        switch (path) {
-            case "/bridge/status": return this::handleStatus;
-            case "/bridge/send": return this::handleSend;
-            case "/bridge/players": return this::handlePlayers;
-            case "/bridge/positions": return this::handlePositions;
-            case "/bridge/homes": return this::handleHomes;
-            case "/bridge/plux/account": return this::handlePluxAccount;
-            case "/bridge/plux/password": return this::handlePluxPassword;
-            case "/bridge/plux/qq": return this::handlePluxQQ;
-            case "/bridge/plux/import-authme": return this::handlePluxImportAuthme;
-            case "/bridge/player": return this::handlePlanPlayer;
-            case "/bridge/bindcheck": return this::handleBindCheck;
-            case "/bridge/whitelist": return this::handleWhitelist;
-            case "/bridge/whitelist_response": return this::handleWhitelistResponse;
-            case "/bridge/command": return this::handleCommand;
-            case "/bridge/suggest": return this::handleSuggest;
-            case "/bridge/ban": return this::handleBan;
-            case "/bridge/bans": return this::handleBans;
-            default: return null;
-        }
-    }
-
-    private Resp dispatch(Player sender, String method, String pathWithQuery, JsonObject headers, String body) {
-        if (pathWithQuery == null || pathWithQuery.isBlank()) {
-            return new Resp(400, GSON.toJson(Map.of("ok", false, "error", "缺少 path")));
-        }
-        String path = pathWithQuery.startsWith("/") ? pathWithQuery : "/" + pathWithQuery;
-        URI uri;
+    private void route(HttpExchange ex, Handler h) {
         try {
-            uri = URI.create(path);
-        } catch (Exception e) {
-            return new Resp(400, GSON.toJson(Map.of("ok", false, "error", "path 不合法")));
-        }
-        Handler h = handlerFor(uri.getPath());
-        if (h == null) {
-            return new Resp(404, GSON.toJson(Map.of("ok", false, "error", "unknown endpoint")));
-        }
-        FakeExchange ex = new FakeExchange(method, uri, headers, body);
-        try {
+            String ip = clientIp(ex);
+            String body = readBody(ex);
+            String err = auth.verify(ip, header(ex, "X-Xiaona-Ts"), header(ex, "X-Xiaona-Nonce"),
+                    header(ex, "X-Xiaona-Sig"), body);
+            if (err != null) {
+                BotState.error("[桥] 拒绝来自 " + ip + " 的 " + ex.getRequestURI().getPath() + "：" + err);
+                sendJson(ex, 401, Map.of("ok", false, "error", err));
+                return;
+            }
             h.handle(ex, body);
         } catch (Exception e) {
-            return new Resp(500, GSON.toJson(Map.of("ok", false, "error", String.valueOf(e.getMessage()))));
+            try { sendJson(ex, 500, Map.of("ok", false, "error", String.valueOf(e.getMessage()))); } catch (Exception ignored) {}
+        } finally {
+            try { ex.close(); } catch (Exception ignored) {}
         }
-        return new Resp(ex.code(), ex.bodyText());
-    }
-
-    private String verifyHeaders(InetSocketAddress addr, JsonObject headers, String body) {
-        return auth.verify(realIp(addr), hget(headers, "X-Xiaona-Ts"), hget(headers, "X-Xiaona-Nonce"),
-                hget(headers, "X-Xiaona-Sig"), body);
-    }
-
-    private static String hget(JsonObject headers, String name) {
-        if (headers == null || name == null) return null;
-        for (Map.Entry<String, JsonElement> e : headers.entrySet()) {
-            if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) {
-                try {
-                    return e.getValue() == null || e.getValue().isJsonNull() ? null : e.getValue().getAsString();
-                } catch (Exception ignored) {
-                    return null;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static String realIpOf(Player p) {
-        try {
-            return realIp(p.getAddress());
-        } catch (Exception ignored) {
-            return "";
-        }
-    }
-
-    private static String realIp(InetSocketAddress addr) {
-        try {
-            if (addr != null && addr.getAddress() != null) return addr.getAddress().getHostAddress();
-        } catch (Exception ignored) {}
-        return "";
-    }
-
-    /** 把内存里的请求/响应包装成 HttpExchange，让原有 handler 逻辑原样复用 */
-    private static final class FakeExchange extends HttpExchange {
-        private final String method;
-        private final URI uri;
-        private final Headers reqHeaders = new Headers();
-        private final Headers respHeaders = new Headers();
-        private final byte[] body;
-        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        private int code = 200;
-
-        FakeExchange(String method, URI uri, JsonObject headers, String body) {
-            this.method = method;
-            this.uri = uri;
-            if (headers != null) {
-                for (Map.Entry<String, JsonElement> e : headers.entrySet()) {
-                    try {
-                        if (e.getValue() != null && e.getValue().isJsonPrimitive()) {
-                            reqHeaders.add(e.getKey(), e.getValue().getAsString());
-                        }
-                    } catch (Exception ignored) {}
-                }
-            }
-            this.body = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
-        }
-
-        @Override public Headers getRequestHeaders() { return reqHeaders; }
-        @Override public Headers getResponseHeaders() { return respHeaders; }
-        @Override public URI getRequestURI() { return uri; }
-        @Override public String getRequestMethod() { return method; }
-        @Override public HttpContext getHttpContext() { return null; }
-        @Override public void close() {}
-        @Override public InputStream getRequestBody() { return new ByteArrayInputStream(body); }
-        @Override public OutputStream getResponseBody() { return out; }
-        @Override public void sendResponseHeaders(int rCode, long responseLength) { this.code = rCode; }
-        @Override public InetSocketAddress getRemoteAddress() { return null; }
-        @Override public int getResponseCode() { return code; }
-        @Override public InetSocketAddress getLocalAddress() { return null; }
-        @Override public String getProtocol() { return "HTTP/1.1"; }
-        @Override public Object getAttribute(String name) { return null; }
-        @Override public void setAttribute(String name, Object value) {}
-        @Override public void setStreams(InputStream i, OutputStream o) {}
-        @Override public HttpPrincipal getPrincipal() { return null; }
-
-        int code() { return code; }
-        String bodyText() { return new String(out.toByteArray(), StandardCharsets.UTF_8); }
     }
 
     // ---------- PluxLogin ----------
@@ -692,6 +338,7 @@ public class BridgeChannel {
         wl.put("full", whitelistGate != null && whitelistGate.full());
         m.put("whitelist", wl);
         m.put("plan", planAvail.status());
+        m.put("localPort", boundPort());
         sendJson(ex, 200, m);
     }
 
@@ -1338,6 +985,75 @@ public class BridgeChannel {
         return "";
     }
 
+    // ---------- SSE ----------
+    private void handleStream(HttpExchange ex, String body) throws IOException {
+        long since = sinceOf(ex);
+        if (!events.addStreamClient(bcfg.maxStreamClients)) {
+            sendJson(ex, 503, Map.of("ok", false, "error", "事件流连接数已达上限 "
+                    + bcfg.maxStreamClients + "，请检查是否有多个客户端在连"));
+            return;
+        }
+        ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.getResponseHeaders().set("X-Accel-Buffering", "no");
+        ex.sendResponseHeaders(200, 0);
+
+        boolean announced = false;
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(("retry: 3000\n\n").getBytes(StandardCharsets.UTF_8));
+            Map<String, Object> hello = new LinkedHashMap<>();
+            hello.put("ok", true);
+            hello.put("lastSeq", events.lastSeq());
+            hello.put("chatPrefix", bcfg.chatPrefix);
+            hello.put("privateCommand", bcfg.privateCommand);
+            writeSse(os, -1, "hello", GSON.toJson(hello));
+            os.flush();
+            announced = true;
+
+            long last = since;
+            while (running) {
+                McEvents.Batch b = events.await(last, HEARTBEAT_MS);
+                if (b.gap) {
+                    writeSse(os, -1, "gap", "{\"gap\":true}");
+                }
+                for (McEvents.Event e : b.events) {
+                    writeSse(os, e.seq, e.type, GSON.toJson(eventJson(e)));
+                    last = e.seq;
+                }
+                if (b.events.isEmpty() && !b.gap) {
+                    os.write(": hb\n\n".getBytes(StandardCharsets.UTF_8));
+                }
+                os.flush();
+            }
+        } catch (Exception e) {
+            // 客户端断开是常态
+        } finally {
+            events.removeStreamClient();
+            if (announced) BotState.log("🔌 事件流已断开");
+        }
+    }
+
+    private static Map<String, Object> eventJson(McEvents.Event e) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("seq", e.seq);
+        m.put("type", e.type);
+        m.put("player", e.player);
+        m.put("text", e.text);
+        m.put("time", e.time);
+        m.put("op", e.op);
+        if (e.ip != null && !e.ip.isEmpty()) m.put("ip", e.ip);
+        return m;
+    }
+
+    private void writeSse(OutputStream os, long id, String type, String json) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        if (id >= 0) sb.append("id: ").append(id).append('\n');
+        sb.append("event: ").append(type).append('\n');
+        sb.append("data: ").append(json).append('\n');
+        sb.append('\n');
+        os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     // ---------- 工具 ----------
     private long sinceOf(HttpExchange ex) {
         String lei = header(ex, "Last-Event-ID");
@@ -1406,6 +1122,15 @@ public class BridgeChannel {
         return windowCount.incrementAndGet() <= limit;
     }
 
+    private static String readBody(HttpExchange ex) {
+        try (InputStream in = ex.getRequestBody()) {
+            byte[] buf = in.readNBytes(MAX_BODY);
+            return new String(buf, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static void sendJson(HttpExchange ex, int code, Object obj) throws IOException {
         byte[] data = GSON.toJson(obj).getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
@@ -1416,4 +1141,24 @@ public class BridgeChannel {
         }
     }
 
+    /** 真实客户端 IP：portmux 下发请求都来自 127.0.0.1，此时采信已签名请求里的 X-Xiaona-From */
+    private static String clientIp(HttpExchange ex) {
+        String peer = "unknown";
+        try {
+            SocketAddress sa = ex.getRemoteAddress();
+            if (sa instanceof InetSocketAddress isa && isa.getAddress() != null) {
+                peer = isa.getAddress().getHostAddress();
+            }
+        } catch (Exception ignored) {}
+        if (isLoopback(peer)) {
+            String fwd = ex.getRequestHeaders().getFirst("X-Xiaona-From");
+            if (fwd != null && !fwd.isBlank()) return fwd.trim();
+        }
+        return peer;
+    }
+
+    private static boolean isLoopback(String h) {
+        return "127.0.0.1".equals(h) || "localhost".equals(h)
+                || "::1".equals(h) || "0:0:0:0:0:0:0:1".equals(h);
+    }
 }
