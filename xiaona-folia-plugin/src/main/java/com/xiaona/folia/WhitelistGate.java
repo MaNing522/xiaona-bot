@@ -7,6 +7,11 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.plugin.Plugin;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +46,8 @@ public class WhitelistGate {
     private volatile McEvents events;
     /** 是否收到过机器人推来的整张名单；收到后才允许按名单反向删除白名单 */
     private volatile boolean fullList = false;
+    /** 绑定名单缓存落盘位置（机器人不在线/服务器重启时也能按上次名单把门） */
+    private volatile Path storeFile;
 
     public WhitelistGate(Plugin plugin, Config.Whitelist cfg) {
         this.plugin = plugin;
@@ -51,6 +58,54 @@ public class WhitelistGate {
     }
 
     public void setEvents(McEvents e) { this.events = e; }
+
+    /** 指定缓存文件并加载上次同步的绑定名单 */
+    public void setStore(Path file) {
+        this.storeFile = file;
+        load();
+    }
+
+    private synchronized void load() {
+        Path f = storeFile;
+        if (f == null || !Files.isRegularFile(f)) return;
+        try {
+            String raw = new String(Files.readAllBytes(f), StandardCharsets.UTF_8);
+            com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(raw);
+            if (!el.isJsonArray()) return;
+            int n = 0;
+            for (com.google.gson.JsonElement it : el.getAsJsonArray()) {
+                if (it == null || it.isJsonNull()) continue;
+                String name = it.getAsString();
+                if (name == null || name.isBlank()) continue;
+                String k = key(name);
+                bound.add(k);
+                canonical.put(k, name.trim());
+                n++;
+            }
+            if (n > 0) BotState.log("[白名单] 已加载本地绑定名单缓存：" + n + " 个");
+        } catch (Exception e) {
+            BotState.log("[白名单] 读取本地绑定名单缓存失败：" + e.getMessage());
+        }
+    }
+
+    private synchronized void save() {
+        Path f = storeFile;
+        if (f == null) return;
+        try {
+            if (f.getParent() != null) Files.createDirectories(f.getParent());
+            com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+            for (String k : bound) arr.add(canonical.getOrDefault(k, k));
+            Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
+            Files.write(tmp, arr.toString().getBytes(StandardCharsets.UTF_8));
+            try {
+                Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (Exception e) {
+                Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            BotState.log("[白名单] 保存本地绑定名单缓存失败：" + e.getMessage());
+        }
+    }
 
     public boolean enabled() { return cfg != null && cfg.enabled; }
 
@@ -84,6 +139,7 @@ public class WhitelistGate {
             bound.remove(key);
             canonical.remove(key);
         }
+        save();
         if (!enabled()) return;
         Sched.global(plugin, () -> {
             try {
@@ -110,6 +166,7 @@ public class WhitelistGate {
         canonical.clear();
         canonical.putAll(canon);
         fullList = true;
+        save();
         BotState.log("[白名单] 收到机器人绑定名单：" + next.size() + " 个，开始同步服务器白名单。");
         if (enabled()) syncLive(true);
     }
@@ -237,6 +294,7 @@ public class WhitelistGate {
                 canonical.remove(key);
             }
         }
+        save();
         if (reqId == null) return;
         CompletableFuture<Boolean> f = pending.remove(reqId);
         if (f != null) f.complete(isBound);

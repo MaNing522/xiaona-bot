@@ -27,17 +27,20 @@
 
 ## 3. 架构与数据流（理解这个才不会做错设计）
 
-服务商只放行**一个对外端口**，所以 [PortMux](file:///c:/QQBot/xiaona-mod/src/main/java/com/xiaona/PortMux.java) 让「MC 的 TCP」和「桥的 HTTP」共用同一个端口（玩家照旧用原地址进服）。MC 实际绑到内部端口，由 [PortRelocator](file:///c:/QQBot/xiaona-mod/src/main/java/com/xiaona/PortRelocator.java) 换掉。
+**简幻欢实例只保留纯 Minecraft 服务端功能**：不监听任何对外 HTTP 端口、不跑 AI/语音/网页面板/收款。机器人本机（外部设备）负责 AI、语音、网页面板、卡密接口；实例只跑 MC 主服（Leaves + `xiaona-folia` 插件）、登录服、Velocity 和纯 TCP 的 PortMux。
 
-**mod 是 HTTP 服务端，bot 是客户端**：
+服务商只放行**一个对外端口**，[deploy/portmux](file:///workspace/deploy/portmux/src/com/xiaona/PortMux.java) 只做 **Minecraft TCP 转发**（补 HAProxy PROXY v1 让 Velocity 拿到真实 IP），**不再嗅探/分流 HTTP**。`server.properties` 里用 `server-port` 区分内部端口（主服 25568 / 登录服 25569 / Velocity 25566）。
 
-- bot 主动 POST 调 mod 的接口（`/bridge/send`、`/bridge/players`、`/bridge/bindcheck`、`/bridge/whitelist`…）
-- bot 还长期挂着 `GET /bridge/stream` 这条 **SSE** 长连接接收游戏事件
+**机器人与服务端之间走纯游戏数据包通道（`xiaona:bridge`）**：
 
-**关于"服务端能不能问 bot"——能，别再说不能。** 这是本项目踩过的坑：早先的判断是"服务端没法反向询问"，错的。SSE 虽然是单向的（mod→bot），但 bot 手上另有一条反向的 HTTP 通道，所以 mod 要"问" bot 时：
+- 机器人本机的 headless MC 客户端（`MC_BOT_USER`，默认 `xiaona`）以玩家身份进主服；
+- 插件（`xiaona-folia` 的 `BridgeChannel`）与 headless 通过 Minecraft 自定义数据包交换 JSON（gzip + 16KB 分片；请求带 HMAC 签名）；
+- headless 在外部设备本机 `127.0.0.1:MC_BOT_CTL_PORT` 提供与旧版一致的 `/bridge/stream`（SSE）和 `/bridge/*` 接口，`mcbridge.js` 只连本机控制口；
+- 插件不再有 HTTP/SSE 服务端，配置里的 `http` / `license` 段已删除。
 
-1. mod 顺着 SSE 推一条事件，事件里带上请求 id（如 `whitelist_query`）
-2. bot 收到后用 HTTP POST 把答案回给 mod（如 `/bridge/whitelist_response`）
+**关于"服务端能不能问 bot"**：能。插件顺着数据包通道推一条 `whitelist_query` 事件（带请求 id），bot 用数据包 RPC 回 `/bridge/whitelist_response`；实时询问仍然限 3 秒超时回退缓存。
+
+**合规约束（2026-12 起，别破坏）**：简幻欢实例只保留纯 Minecraft 服务端功能。不要把 HTTP 服务、网页控制面板、AI 推理/语音识别、赞赏码/收款元素放回实例；游戏端口不再承载 HTTP；`/app/license/*` 卡密接口已迁到机器人本机（`src/licenseStore.js`，`.env` 的 `LICENSE_*`）。
 
 ## 4. 白名单模式（最近改得最多，先读这块）
 
@@ -46,11 +49,11 @@
 进服判定落在 [PlayerManagerMixin](file:///c:/QQBot/xiaona-mod/src/main/java/com/xiaona/mixin/PlayerManagerMixin.java)（拦 `PlayerManager#checkCanJoin`，就是原版查白名单、回 `multiplayer.disconnect.not_whitelisted` 的地方）：
 
 1. 先过**服务器自己的白名单**——已在白名单 / 原版白名单没开 → 交还原版，不干预
-2. 不过（不在白名单）→ 查 [WhitelistGate](file:///c:/QQBot/xiaona-mod/src/main/java/com/xiaona/WhitelistGate.java) 的**缓存**（bot 主动推来的绑定名单，即时热加载）
-3. 缓存未命中 → **实时询问 bot**（SSE 推 `whitelist_query` + 等 `/bridge/whitelist_response`，超时 3 秒）
+2. 不过（不在白名单）→ 查 [WhitelistGate](file:///workspace/xiaona-folia-plugin/src/main/java/com/xiaona/folia/WhitelistGate.java) 的**缓存**（bot 推来的绑定名单，即时热加载，并落盘到 `plugins/Xiaona/data/whitelist.json`，重启后也能按上次名单把门）
+3. 缓存未命中 → **实时询问 bot**（数据包通道推 `whitelist_query` + 等 `/bridge/whitelist_response`，超时 3 秒）
 4. 在绑定名单里 → 补进原版白名单 + 放行；不在 → 按 `kickMessage`（含群号）踢出
 
-bot 侧：[binding.js](file:///c:/QQBot/src/binding.js) 绑定/解绑后 `notifyChange` → [index.js](file:///c:/QQBot/src/index.js) 推 `pushWhitelist`；连上桥时 `pushWhitelistAll` 推整张名单。
+bot 侧：[binding.js](file:///workspace/src/binding.js) 绑定/解绑后 `notifyChange` → [index.js](file:///workspace/src/index.js) 推 `pushWhitelist`；数据包通道连上（hello）时 `pushWhitelistAll` 推整张名单。
 
 **注意**：`checkCanJoin` 是**同步方法**，做实时询问只能阻塞登录线程（限 3 秒，超时回退缓存）。另外原版 `ServerConfigList.add/remove` **自己就会 `save()`**，所以白名单增删本来就落盘。
 
@@ -127,7 +130,7 @@ cd c:\QQBot; .\restart.bat
   - **会话统计（2026-11）**：`src/convStats.js` 按会话累计 `wake`（消息真正交给 AI 的轮数，含最终没回复的轮）与 `reply`（成功发出 AI 回复的轮数），落盘 `data/conv-stats.json`（1.5 秒防抖 + 退出补写）。`index.js` 的 `runAI` 在调用 AI 前 `bump(...,'wake')`、发出回复后 `bump(...,'reply')`；`/api/chat-settings` 返回 `stats`，会话列表每项显示「💬 唤起 / 回复」，选中会话的表单底部也有累计统计。
 - **网页状态页（2026-11）**：原「连接状态」页已并入「状态 / 帮助」页（导航只留后者，默认打开它），SnowLuma 日志板块已移除。连接探测：Windows 用 `tasklist` 查 `QQ.exe`；Linux 先 `docker ps --filter name=snowluma` 看容器，再退回 `pgrep -f '([/ ]|^)[Qq][Qq]([ /]|$)'`，避免 Linux 上 QQ 状态恒为「未运行」。
 - **网页 QQ 客户端（2026-11，`/qq`，页面 `web/qq.html`）**：必须登录，未登录 302 到 `/login`；旧的 `/trial` 只做 302 跳 `/qq`。左侧会话来自 `src/qqInbox.js` 的内存收件箱（不落盘，重启即清空；会话上限 200、每会话 300 条）：`index.js` 收到群聊/私聊时 `recordIncoming`（禁言/黑名单里的消息也照记），`callApi` 在 `send_group_msg`/`send_private_msg` 成功后 `recordOutgoing`。接口：`GET /api/qq/conversations`、`GET /api/qq/messages?key=g:群号|p:QQ号&after=消息id`（读取即清未读）、`POST /api/qq/send`（用机器人 QQ 号发真实消息）。页面另有置顶的「小钠」直聊会话，走 `/api/trial/chat`（仅登录、所有者身份，不经过 QQ）。
-- **公开服务器主页 / PCL 适配（2026-11）**：`web/home.html` 是**所有访客的首页**（`/`、`/home` 一律给主页，登录后也留在主页，右上角「登录」自动变成「进入控制台」，按身份跳 `/console`、`/admin`、`/me`），卡片布局显示服务器地址、在线状态、在线玩家（名字+维度）、快速入口（控制面板/我的账号/热力图）、进服须知，10 秒轮询 `GET /api/home`（公开，只返回 `{name,address,configured,connected,online,players[{name,dim}],ts}`，不含密钥/群号/坐标，取玩家有 3 秒超时兜底）。**控制面板改到 `/console`**（所有者专属，`/index.html` 302 到它；未登录 302 `/login`，管理员/普通玩家分别 302 `/admin`、`/me`）。`GET /pcl/Homepage.xaml` 按请求 Host 动态生成 PCL 自定义主页（WPF XAML，`local:MyCard`/`MyListItem`/`MyHint`，全部是静态卡片 + 「打开网页」跳转）；PCL 不支持内嵌 HTML，所以 XAML 只当入口，实时数据靠网页主页。用法：保存为 PCL 目录的 `Homepage.xaml`，或在 PCL「设置 → 主页 → 自定义主页下载地址」填 `http://<面板地址>/pcl/Homepage.xaml`。服务器名取 `.env` 的 `MC_SERVER_NAME`。**所有网页内容区统一 90% 宽**（主页 `.wrap`、面板 `.app`、网页 QQ `.app`、登录/我的账号/管理/热力图 `.wrap`、兼容页 `.card`），明暗与控制面板共用 `localStorage['xiaona-theme']`（右上角切换），点服务器地址即复制。主页另有「支持小钠」卡片，显示 **赞赏码** `web/assets/zan.png`（收款用，不是登录码），经公开只读路由 `/assets/*`（`webui.js` 的 `serveAsset`）访问；QQ 里发 `#赞助`（`#赞赏`/`#打赏` 同义）或 AI 工具 `send_reward_qr` 发的是同一张图，游戏内只回文字提示。
+- **公开服务器主页 / PCL 适配（2026-11）**：`web/home.html` 是**所有访客的首页**（`/`、`/home` 一律给主页，登录后也留在主页，右上角「登录」自动变成「进入控制台」，按身份跳 `/console`、`/admin`、`/me`），卡片布局显示服务器地址、在线状态、在线玩家（名字+维度）、快速入口（控制面板/我的账号/热力图）、进服须知，10 秒轮询 `GET /api/home`（公开，只返回 `{name,address,configured,connected,online,players[{name,dim}],ts}`，不含密钥/群号/坐标，取玩家有 3 秒超时兜底）。**控制面板改到 `/console`**（所有者专属，`/index.html` 302 到它；未登录 302 `/login`，管理员/普通玩家分别 302 `/admin`、`/me`）。`GET /pcl/Homepage.xaml` 按请求 Host 动态生成 PCL 自定义主页（WPF XAML，`local:MyCard`/`MyListItem`/`MyHint`，全部是静态卡片 + 「打开网页」跳转）；PCL 不支持内嵌 HTML，所以 XAML 只当入口，实时数据靠网页主页。用法：保存为 PCL 目录的 `Homepage.xaml`，或在 PCL「设置 → 主页 → 自定义主页下载地址」填 `http://<面板地址>/pcl/Homepage.xaml`。服务器名取 `.env` 的 `MC_SERVER_NAME`。**所有网页内容区统一 90% 宽**（主页 `.wrap`、面板 `.app`、网页 QQ `.app`、登录/我的账号/管理/热力图 `.wrap`、兼容页 `.card`），明暗与控制面板共用 `localStorage['xiaona-theme']`（右上角切换），点服务器地址即复制。主页不再展示赞赏码/收款元素（已按简幻欢合规要求彻底移除：`web/assets/zan.png`、`#赞助/#赞赏/#打赏`、`send_reward_qr` 工具、登录大厅赞赏地图均已删除）。
 - **亮色 / 暗色模式（2026-11）**：控制面板侧栏底部（`.side-foot`）和网页 QQ 的左下角各有一个切换按钮（`.theme-toggle`），选中值存 `localStorage['xiaona-theme']`（`light`/`dark`），无值时跟随系统 `prefers-color-scheme`。主题写在 `<html data-theme="dark">` 上，靠 CSS 变量覆盖实现：`web/index.html`、`web/qq.html` 各有一套 `html[data-theme="dark"]`；`src/webui.js` 的登录 / 我的账号 / 管理 / 热力图页共用 `THEME_BOOT`（在 `<head>` 里尽早应用，避免闪白）和同一组 `:root` / `[data-theme="dark"]` 变量。热力图 canvas 的网格/坐标/玩家名从 CSS 变量现取（画布不继承 CSS 颜色），底色用 `--mapbg`、网格线用 `--mapline`（暗色下比 `--line` 亮一档，否则在调亮的地图底上看不见），暗色下描边换成深色光晕。新增页面要支持暗色：引入 `THEME_BOOT`、补 `[data-theme="dark"]` 变量、硬编码的 `#fff`/`#d9d9d9` 之类换成 `var(--card)` / `var(--line-strong)`。
 - **网页面板登录（2026-11，QQ 号登录）**：登录页 `/login` 账号框默认留空，填 QQ 号。会话存 `{qq, code, exp}`（`data/webui-sessions.json`），角色每次请求用 `perm.role()` 实时算。
   - **所有者**（`.env BOT_OWNER`）：用 `WEBUI_PASSWORD` 登录；在网页改过密码后改用 `data/web-accounts.json` 里的 scrypt 哈希（`src/webAccounts.js`）。
@@ -149,7 +152,7 @@ cd c:\QQBot; .\restart.bat
   - sqlite-jdbc 通过 Loom `include 'org.xerial:sqlite-jdbc:3.46.1.3'` 嵌进 mod jar（产物约 14MB，`META-INF/jars`），服务器不用另装 JDBC。
   - `/bridge/status` 新增 `ban: { provider: 'vanilla'|'paradigm' }`；`/bridge/ban` 响应带 `provider`，失败时 `ok:false` + `error`，部分失败看 `failed`/`errors`。
 - **Plan 可用性（mod ≥ 2.8.0）**：`PlanAvailability` 先看 mod 是否装了 `plan`/`planfabric`，没装则探活 `{plan.url}/v1/server`（**任何 HTTP 响应都算在线**，只有连不上/超时才判不可用；结果缓存 60 秒）。`/bridge/status` 新增 `plan: { available, modLoaded, reason }`；不可用时 `/bridge/player` 直接返回错误，不再转发到 Plan。
-  - bot 侧：`mcbridge.js` 缓存最近一次 status（`planAvailableFrom` / `isPlanAvailable` / `getBridgeCaps`，SSE `hello` 时刷新、换桥配置时清空）；`agent.js` 给 `player_query` 标 `requires: 'plan'`，`toolsForRole(role, { plan })` 过滤；`index.js` 的 `aiReply` / `player_query` / `#查询` 都先判一次。
+  - bot 侧：`mcbridge.js` 缓存最近一次 status（`planAvailableFrom` / `isPlanAvailable` / `getBridgeCaps`，数据包通道 `hello` 时刷新、换桥配置时清空）；`agent.js` 给 `player_query` 标 `requires: 'plan'`，`toolsForRole(role, { plan })` 过滤；`index.js` 的 `aiReply` / `player_query` / `#查询` 都先判一次。
   - **旧版 mod 的 status 没有 `plan` 字段 → 按"可用"处理**，保持升级前行为。网页「绑定」页的 `/api/bindings` 返回 `gameBansProvider` / `gameBansError`，读取失败会显示真实原因而不是"暂无封禁"。
 
 ## 7. 变更前请验证

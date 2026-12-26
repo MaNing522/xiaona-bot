@@ -1,10 +1,10 @@
 # 小钠 QQ 机器人 · xiaona-bot
 
-基于**真实 QQ 账号**的群聊机器人，外加一个 **Minecraft Fabric 服务端模组**，把 QQ 群和游戏内聊天双向打通。
+基于**真实 QQ 账号**的群聊机器人，外加一个轻量的 **Minecraft 服务端插件**，把 QQ 群和游戏内聊天双向打通。
 
 - **本机（Windows）**：QQ 登录（SnowLuma / OneBot11，注入桌面 QQ）、AI 回复、联网搜索、语音、截图、网页控制面板、QQ ↔ 游戏ID 绑定、完整的命令系统。
-- **服务端（Paper / Leaves 1.21.11）**：插件版 `xiaona-folia`（现役）把游戏事件（聊天 / 进出服 / 死亡 / 成就）推给本机，接收本机投递的文本；**与 MC 共用同一个端口**（端口复用），即使服务商只放行一个端口也能用。Fabric 版 `xiaona-mod` 保留，接口完全一致。
-- **登录服（Paper 1.21.11）**：`login-lobby-plugin` 负责大厅物品与赞赏地图，`login-name-agent` 放开原版用户名校验，支持中文游戏ID。
+- **服务端（Paper / Leaves 1.21.11）**：插件版 `xiaona-folia`（现役）只做纯游戏内的事——记录游戏事件和执行指令；机器人与它之间走 **Minecraft 自定义数据包通道**（小钠的 MC 客户端以玩家身份进主服），实例上**不监听任何 HTTP 端口、不跑 AI/语音/面板/收款**。`PortMux` 只做纯 TCP（Minecraft 协议）转发并还原真实 IP。
+- **登录服（Paper 1.21.11）**：`login-lobby-plugin` 负责大厅物品与交互限制，`login-name-agent` 放开原版用户名校验，支持中文游戏ID。
 
 > 本仓库不含 SnowLuma 本体（体积大，已在 `.gitignore` 中排除），需自行下载后放到 `snowluma/` 目录（当前使用 **2.1.1**；lite 包即可，因为启动器始终用系统 Node 跑 `index.mjs`，不依赖完整版内置的 node.exe）；它依赖**桌面 QQ 客户端**，并且只能扫码登录。
 
@@ -20,16 +20,21 @@
              │                                     │
              └──────────────┬──────────────────────┘
                             ▼
-                   本机 Node 机器人（src/index.js）
+                   本机 Node 机器人（src/index.js，全部计算/网页/AI 都在外部设备）
                    ├─ AI 回复（DeepSeek）+ 记忆
-                   ├─ 联网搜索 / 语音 / 截图
-                   ├─ 命令系统 / 定时任务 / 权限
-                   ├─ 网页控制面板 :80 (HTTP，可选 HTTPS)
-                   └─ 加签 HTTP + SSE  ◄──►  服务端桥（端口复用，共用一个对外端口）
+                   ├─ 联网搜索 / 语音识别 / 语音合成 / 截图
+                   ├─ 命令系统 / 定时任务 / 权限 / 网页控制面板
+                   └─ 本机 headless MC 客户端（xiaona）
+                            │  Minecraft 数据包通道 xiaona:bridge（HMAC 签名）
+                            ▼
+                   简幻欢实例（只跑 MC 服务端）
+                   ├─ Leaves 主服 + xiaona-folia 插件（纯游戏内功能）
+                   ├─ 登录服 + Velocity + PortMux（纯 MC TCP 转发）
+                   └─ 不监听任何对外 Web 端口、无赞赏码/收款元素
 ```
 
-- QQ 与 AI **全部在本机运行**；服务端只运行一个轻量桥。
-- 本机 ↔ 服务端之间用 **HMAC-SHA256 签名**通信（时间戳 + nonce 防重放）。
+- QQ、AI、语音、网页管理面板、卡密接口 **全部在外部设备（机器人本机）运行**；简幻欢实例只保留 Minecraft 服务端功能。
+- 服务端不监听 HTTP：游戏事件与机器人指令统一通过 Minecraft 自定义数据包通道交换，并用 **HMAC-SHA256 签名**（时间戳 + nonce 防重放）校验请求。
 
 ---
 
@@ -49,26 +54,18 @@
 - **AI 本地笔记**：AI 可用 `write_note` / `read_note` 把资料写进 `data/notes/*.txt`，之后按需读回（授权用户及以上）。
 - **静默启动**：启动器自动拉起 QQ 后把窗口最小化到任务栏，不打断当前操作。
 - **进群/好友申请审批**：转发给主人，引用通知回复「同意 / 拒绝」即可（绝不自动同意）。
-- **端口复用**：HTTP 面板与 MC 同端口共存；并让服务端也能拿到玩家**真实 IP**。
+- **端口复用（纯 MC）**：只对 Minecraft TCP 做转发并补 PROXY 协议，游戏端口不再承载任何 HTTP 响应。
 - **健康检查**：`GET /health`（免登录）返回机器人 / MC 桥 / AI 的通断状态，便于外部探活。
 - **日志落盘**：终端、面板实时日志、`logs/YYYY-MM-DD.log` 三处同步，级别可配。
 - **宽松限速**：冷却与分钟超限**静默排队**（等够了自动回），只有额度用满/排太久才提示；刷屏才静默丢弃。
 - **成本优化**：锁死 system prompt 前缀以命中缓存（实测命中约 5.6k tokens）、按类型限制 `max_tokens`、透传 `user`。
-- **服务端桥按模块装配**：白名单 / 绑定计分板 / 位置热力图 / 卡密 / PluxLogin 联动 / HuskHomes / Plan / Paradigm / HTTP 桥各自独立启动，缺依赖只记「跳过」，单个模块出错不会拖垮整体；启动末尾打印一张模块状态表。
+- **服务端桥按模块装配**：白名单 / 绑定计分板 / 位置热力图 / 进服公告 / PluxLogin 联动 / HuskHomes / Plan / Paradigm / 数据包桥各自独立启动，缺依赖只记「跳过」，单个模块出错不会拖垮整体；启动末尾打印一张模块状态表。
 - **中文游戏ID**：1~16 个中英文、数字或下划线，中文一个字算一个字符；主服由 `xiaona-mod` 的 `PlayerNameMixin`、登录服由 `login-name-agent` 放开原版校验，命令里的中文名也能正常解析。
-- **外部 App 卡密**：`/app/license/activate|verify|deactivate` 独立鉴权（不复用 bot 的 HMAC 密钥），按**使用次数**计（`-1` 不限），卡密只存 SHA-256 哈希；`/xiaona license generate|revoke|list` 在控制台管理。
+- **外部 App 卡密**：`POST /app/license/activate|verify|deactivate` 已迁到**机器人本机（外部设备）的网页服务**，独立鉴权（卡密 + 可选 `X-App-Key`、IP/卡密限流），按**使用次数**计（`-1` 不限），卡密只存 SHA-256 哈希；所有者可在 QQ 里发 `#卡密 生成|吊销|列表` 管理。
 - **位置热力图**：按玩家记录加载过的区块与进入次数，网页 `/heatmap` 三维度同屏，深浅表示次数、多人同区块颜色叠加，支持标点 / 笔刷 / 画圆 / 橡皮擦。
-- **白名单模式**：开启后弃用计分板，改为「服务器白名单 + bot 绑定名单」把门，缓存未命中会顺着 SSE 实时询问 bot（3 秒超时回退）。
+- **白名单模式**：开启后弃用计分板，改为「服务器白名单 + bot 绑定名单」把门；绑定名单会缓存落盘，缓存未命中时经数据包通道实时询问机器人（3 秒超时回退）。
 
 ---
-
-## 支持小钠（赞赏码）
-
-服务器和小钠都是靠爱发电。如果它帮到了你，欢迎扫码赞赏支持一下：
-
-<img src="web/assets/zan.png" alt="小钠赞赏码" width="240">
-
-> 这是**收款用的赞赏码**（赞助 / 打赏）。在 QQ 群里发 `#赞助`，小钠也会直接把赞赏码发给你。
 
 ---
 
@@ -86,7 +83,8 @@ QQBot/
 │  ├─ webui.js          网页控制面板（HTTP/HTTPS / 登录 / 权限 / 开关 / 接管 / 健康检查 / 试用）
 │  ├─ tls.js            WebUI 本地根 CA + 服务器证书（生成 / 续签 / 自动信任，data/tls 不入库）
 │  ├─ logger.js         统一日志出口（终端 + 面板 + 按天文件）
-│  ├─ mcbridge.js       与服务器 mod 的加签通信（HTTP + SSE）
+│  ├─ mcbridge.js       与服务器插件的通信（经本机 MC 客户端走数据包通道）
+│  ├─ licenseStore.js   外部 App 卡密接口（托管在机器人本机）
 │  ├─ binding.js        QQ ↔ 游戏ID 绑定（验证码）
 │  ├─ memory.js         按人记忆（SQLite）   db.js          建表 / FTS5 / 旧数据迁移
 │  ├─ help.js           #帮助 菜单           scheduler.js   定时任务
@@ -107,9 +105,10 @@ QQBot/
 ├─ xiaona-folia-plugin/  服务端桥插件（Paper / Leaves 1.21.11，现役）
 ├─ xiaona-mod/           Fabric 版服务端模组（1.21.11，接口与插件一致）
 ├─ xiaona-restart-plugin/  /xnrestart 关服重启插件（Paper 调度）
-├─ login-lobby-plugin/   登录服大厅插件（进服物品 / 赞赏地图 / 禁止交互）
+├─ login-lobby-plugin/   登录服大厅插件（进服物品 / 禁止交互）
 ├─ login-name-agent/     登录服 javaagent（放开原版用户名校验，支持中文ID）
-├─ deploy-login/         登录服部署脚本
+├─ deploy-login/         登录服部署脚本 / 主服 start.sh
+├─ deploy/portmux/       纯 MC 端口转发（PortMux，无 HTTP）
 └─ web/home.html         公开服务器主页（访客首页，登录后变「进入控制台」）
 ```
 
@@ -160,11 +159,13 @@ gradle build        # 产物 build/libs/xiaona-folia-<版本>.jar
 
 ```
 ===== 小钠模块状态 =====
-启用 9 项：基础（配置/事件/开关）、白名单、位置热力图、卡密存储、进服公告、事件监听、命令、PluxLogin 登录联动、HTTP 桥
+启用 8 项：基础（配置/事件/开关）、白名单、位置热力图、进服公告、事件监听、命令、PluxLogin 登录联动、数据包桥（纯游戏协议）
 跳过 2 项：绑定计分板（白名单模式已接管）、Plan 查询（未安装 Plan）
 ```
 
-联动对象（PluxLogin / HuskHomes / Plan / Paradigm）缺哪个就只跳过对应模块；PluxLogin 未就绪时 `/bridge/plux/*` 直接返回 404 并说明原因，不会返回半成品数据。
+联动对象（PluxLogin / HuskHomes / Plan / Paradigm）缺哪个就只跳过对应模块；PluxLogin 未就绪时对应的数据包接口直接返回 404 并说明原因，不会返回半成品数据。
+
+> **通信方式**：插件不监听任何 HTTP 端口。机器人本机的小钠 MC 客户端（`.env` 的 `MC_BOT_USER`，默认 `xiaona`）连上主服后，通过 `xiaona:bridge` 自定义数据包通道与插件交换事件/指令（分片 + gzip，HMAC 签名）。所以桥需要小钠的 MC 客户端在线；插件配置 `bridge.player` 必须与 `MC_BOT_USER` 一致。
 
 Fabric 服务器仍可用 mod 版：
 
@@ -173,11 +174,11 @@ cd xiaona-mod
 gradlew.bat build
 ```
 
-产物在 `xiaona-mod/build/libs/xiaona-mod-<版本>.jar`，连同 **Fabric API** 一起放进服务端 `mods/`。两种版本暴露的接口与配置结构完全一致。
+产物在 `xiaona-mod/build/libs/xiaona-mod-<版本>.jar`，连同 **Fabric API** 一起放进服务端 `mods/`。Fabric 版是旧方案（仍带 HTTP 桥），简幻欢实例请使用插件版。
 
 首次启动会生成 `config/xiaona/config.json`（插件版是 `plugins/Xiaona/config.json`），把其中的 `bridge.secret` 填成与 `.env` 的 **`MC_BRIDGE_SECRET` 完全一致**（且 ≥ 32 位；不填则桥拒绝启动）。
 
-登录服另有两个组件：`login-lobby-plugin`（大厅物品、赞赏地图、禁止在大厅放方块）和 `login-name-agent`（`-javaagent`，把 `StringHelper#isValidPlayerName` 换成「1~16 个 Unicode 字母/数字/下划线」，中文名才进得了登录服）。
+登录服另有两个组件：`login-lobby-plugin`（大厅物品、禁止在大厅放方块）和 `login-name-agent`（`-javaagent`，把 `StringHelper#isValidPlayerName` 换成「1~16 个 Unicode 字母/数字/下划线」，中文名才进得了登录服）。
 
 ### 3) Linux 服务器（Ubuntu / Debian）一键部署
 
@@ -251,15 +252,16 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | 分组 | 关键项 | 说明 |
 |---|---|---|
 | `bridge` | `secret` | 与 `.env` 的 `MC_BRIDGE_SECRET` 一致，≥ 32 位 |
+| `bridge` | `player` | 允许作为数据包桥连接的玩家名（默认 `xiaona`，需与 `.env` 的 `MC_BOT_USER` 一致） |
 | `bridge` | `prefixColor` / `chatPrefix` / `privateCommand` | 注入前缀颜色、聊天前缀、游戏内私聊命令（默认 `xn`） |
 | `bridge` | `allowFrom` / `rateLimitPerMinute` | 来源白名单、注入限速 |
-| `http` | `sharePort` / `internalPort` / `mcPort` | 复用端口、MC 内部端口、MC 实际端口（0=自动） |
 | `board` | `enabled` / `title` | 未绑定玩家的侧边栏指引计分板 |
-| `whitelist` | `enabled` / `group` / `kickMessage` / `exempt` | 白名单模式：未绑定玩家按 `kickMessage` 踢出；缓存未命中顺 SSE 实时询问 bot（3 秒超时） |
+| `whitelist` | `enabled` / `group` / `kickMessage` / `exempt` | 白名单模式：未绑定玩家按 `kickMessage` 踢出；缓存落盘并被通道实时询问（3 秒超时） |
 | `heatmap` | `enabled` / `saveSec` | 位置热力图：按玩家记录加载过的区块与进入次数，落盘存档 `data/xiaona-heatmap.json` |
 | `plux` | `enabled` / `apiUrl` / `secret` / `autoImportAuthme` | PluxLogin 登录联动（改密码 / 同步 QQ / 导入 AuthMe） |
-| `license` | `enabled` / `appKey` / `ipPerMinute` / `codePerMinute` | 外部 App 卡密接口 `/app/license/*`（`appKey` 非空时请求必须带 `X-App-Key`） |
 | `plan` | `enabled` / `url` / `user` / `password` | Plan 玩家数据插件（服务器本机访问） |
+
+> 实例侧已移除 `http` / `license` 段：不再提供任何 HTTP 接口，也不承载卡密/收款类 Web 服务（卡密接口已迁到机器人本机的 `/app/license/*`）。
 
 ---
 
@@ -316,18 +318,18 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | 记忆 | `#记住 <内容>` `#记忆 [关键词]` `#忘记 <序号>` `#清除记忆` |
 | 群管 | `#禁言` `#解禁` `#踢出` `#拉黑` `#全体禁言` `#群公告` |
 | 定时 | `#定时提醒` `#定时禁言` `#定时解禁` `#定时列表` `#取消定时` |
-| 主人 | `#授权 [@或QQ] [等级]` `#拒绝授权` `#取消授权` `#余额` `#余额矫正` `#换名` `#换头像` `#接管` `#恢复AI` `#同意` `#拒绝` |
+| 主人 | `#授权 [@或QQ] [等级]` `#拒绝授权` `#取消授权` `#余额` `#余额矫正` `#换名` `#换头像` `#接管` `#恢复AI` `#同意` `#拒绝` `#卡密 生成/吊销/列表` |
 | 工具 | `#截图` `#shot <网址>` `#聊天记录 <QQ号 或 @某人> <文案>` |
 
 完整说明见群内 `#帮助 <分类>`。
 
 ---
 
-## 端口复用与真实 IP
+## 端口转发与真实 IP
 
-- 服务端把 MC 的实际绑定挪到内部端口（`internalPort`），对外只保留 `sharePort`；`PortMux` 按首字节区分 **HTTP**（面板）与 **Minecraft 握手**后分流。
-- 这样即使服务商只放行一个端口，也能同时开 MC 与面板。
-- 复用后 MC 侧看到的所有对端都是 `127.0.0.1`；本机通过「上游本地端口 → 真实 IP」映射还原真实地址，服务端侧则由 `ClientConnectionMixin` 在 `getAddress()` 出口处替换，使控制台、日志、封禁等也能看到**真实 IP**。
+- 简幻欢实例只保留 **纯 Minecraft 服务端功能**：`PortMux`（`deploy/portmux`）只监听对外端口并把 TCP 原样转发给 Velocity，同时在 MC 数据前补一行 HAProxy PROXY v1，**不做 HTTP 嗅探、不承载任何 HTTP 响应**。
+- 机器人的网页控制面板、AI、语音识别/合成、卡密接口全部运行在**外部设备**，实例不提供任何 Web 访问入口。
+- 玩家真实 IP 由 Velocity 按 `advanced.haproxy-protocol = true` 读取 PROXY 行还原；不再需要「上游端口 → 真实 IP」的 HTTP 路径。
 
 ---
 
@@ -436,7 +438,7 @@ npm test           跑单元测试（Vitest）
 - `.env` 已在 `.gitignore` 中排除，**不会入库**；请勿把密钥写进代码或模板文件。
 - 面板默认走 HTTP，可选 HTTPS（本地根 CA 签发 + 自动装进当前用户受信任根证书），默认要求登录（账号密码 + 图形验证码），连续失败 5 次锁定 5 分钟，密码采用固定时间比较；`WEBUI_PASSWORD` 为空时面板直接不启动。
 - 本机 ↔ 服务端使用 HMAC-SHA256 签名（含时间戳与 nonce），`bridge.secret` 不足 32 位则桥拒绝启动。
-- 外部 App 卡密接口 `/app/license/*` **不复用**上面那套 bot 共享密钥：只认卡密本身，可选 App 级 `X-App-Key`，并对 IP 与卡密双路限流；卡密只存 SHA-256 哈希（输入先归一化再哈希），激活/校验用服务端时间与同步块保证一码一设备、次数不超扣。
+- 外部 App 卡密接口 `/app/license/*` 运行在**机器人本机**（外部设备），不复用 bot 与服务端之间的共享密钥：只认卡密本身，可选 `LICENSE_APP_KEY`（请求头 `X-App-Key`），并对 IP 与卡密双路限流；卡密只存 SHA-256 哈希（输入先归一化再哈希），按使用次数扣减。
 - `push.bat` 从 `.env` 读取 GitHub token，通过一次性 HTTP 头传给 git，**不写入 `.git/config`、不出现在输出中**。
 
 ---

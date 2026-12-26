@@ -1,13 +1,15 @@
 // ============================================================
-// mcbridge.js - 与 Minecraft 服务器侧的"小钠桥 mod"通信
+// mcbridge.js - 与 Minecraft 服务器侧的"小钠桥插件"通信
 //
-// 服务器侧 mod 在**与 Minecraft 相同的端口**上提供接口：
+// 服务器插件不再监听任何 HTTP 端口：机器人本机的小钠 MC 客户端（xiaona）以玩家身份进主服，
+// 插件与本机子进程（src/mcheadless/headless.js）通过 Minecraft 自定义数据包通道 xiaona:bridge
+// 交换事件/指令，本进程只连本机控制口 127.0.0.1:MC_BOT_CTL_PORT（由 headless 提供与旧版一致的接口）：
 //   GET  /bridge/stream   SSE 事件流（游戏公聊 / 游戏内 /xn 私聊 / 进出服）
 //   POST /bridge/send     把文本注入游戏（广播或私发给某玩家）
 //   GET  /bridge/players  在线玩家 + 是否 OP
 //   GET  /bridge/status   版本 / 玩家数 / 开关
 //
-// 认证：签名请求（密钥不上网），与 mod 的 BridgeAuth 对应：
+// 认证：签名请求（密钥不上网），与插件 BridgeAuth 对应：
 //   X-Xiaona-Ts / X-Xiaona-Nonce / X-Xiaona-Sig = HMAC-SHA256(secret, ts + "\n" + nonce + "\n" + body)
 //   注意：GET 的 body 必须是空串，不能传 null（否则签名会算成 "null"）
 // ============================================================
@@ -16,6 +18,7 @@ import fs from 'fs';
 import { logger } from './logger.js';
 import { config } from './config.js';
 import { maskForwardText } from './tencentWords.js';
+import { join as mcbotJoin, rawState as mcbotRawState } from './mcbot.js';
 
 // 配置在 startMcBridge() 时从 process.env + config.json 读取。
 // 不能写在模块顶层：ESM 的 import 会先于 index.js 里的 dotenv.config() 执行，那时 env 还是空的。
@@ -103,8 +106,11 @@ function readConfig() {
     // mode 为空时沿用 .env 的 MC_BRIDGE_URL；显式选了模式则 config.json 优先（网页切换的依据）
     const t = bridgeTargetOf((config() && config().bridge) || {}, process.env.MC_BRIDGE_URL || '');
     const base = t.base;
+    const ctlPort = Number(process.env.MC_BOT_CTL_PORT || 2319) || 2319;
     return {
         base,
+        // 实际请求发给本机 headless 控制口（外部设备 127.0.0.1；数据再经 Minecraft 数据包通道进出主服）
+        localBase: `http://127.0.0.1:${ctlPort}`,
         mode: t.mode,
         secret: (process.env.MC_BRIDGE_SECRET || '').trim(),
         groupId: Number(process.env.MC_BRIDGE_GROUP || 0),
@@ -146,7 +152,7 @@ export async function api(path, { method = 'GET', body = null, timeoutMs = 15000
         : (typeof body === 'string' ? body : JSON.stringify(body));
     const headers = signedHeaders(bodyStr);
     if (bodyStr) headers['Content-Type'] = 'application/json';
-    const res = await fetch(cfg.base + path, {
+    const res = await fetch((cfg.localBase || cfg.base) + path, {
         method,
         headers,
         body: bodyStr || undefined,
@@ -966,21 +972,61 @@ async function runGameCommand(payload) {
     }
 }
 
+/** 把配置里的桥地址（http://host:port，和 MC 对外端口相同）解析成 MC 服务器 host/port */
+export function mcServerOfBase(base) {
+    const raw = String(base || '').trim();
+    if (!raw) return null;
+    try {
+        const u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `http://${raw}`);
+        const host = u.hostname;
+        if (!host) return null;
+        const port = Number(u.port) || 25565;
+        return { host, port };
+    } catch {
+        return null;
+    }
+}
+
+let lastEnsureAt = 0;
+let ensuring = false;
+
+/** 确保小钠的 MC 客户端已拉起并连到主服（幂等；桥本身依赖这个玩家连接） */
+async function ensureBridgeClient() {
+    if (ensuring || Date.now() - lastEnsureAt < 10000) return;
+    ensuring = true;
+    lastEnsureAt = Date.now();
+    try {
+        const t = mcServerOfBase(cfg && cfg.base);
+        if (!t) return;
+        const st = await mcbotRawState().catch(() => null);
+        const same = st && st.server && String(st.server.host) === t.host && Number(st.server.port) === t.port;
+        if (same && (st.spawned || st.connected || (st.server && st.server.wantConnect))) return;
+        logger.info(`[MC桥] 让小钠的 MC 客户端连接 ${t.host}:${t.port}（数据包桥需要它在线）`);
+        const r = await mcbotJoin(t.host, t.port, String(process.env.MC_VERSION || '').trim());
+        logger.info(`[MC桥] MC 客户端：${r}`);
+    } catch (e) {
+        logger.warn('[MC桥] 拉起 MC 客户端失败:', e.message);
+    } finally {
+        ensuring = false;
+    }
+}
+
 async function streamLoop() {
     const gen = loopGen;
     while (!stopped && gen === loopGen) {
         const ctl = new AbortController();
         streamCtl = ctl;
         try {
+            await ensureBridgeClient();
             const headers = { ...signedHeaders(''), Accept: 'text/event-stream' };
             if (lastEventId > 0) headers['Last-Event-ID'] = String(lastEventId);
-            const res = await fetch(cfg.base + '/bridge/stream', { headers, signal: ctl.signal });
+            const res = await fetch((cfg.localBase || cfg.base) + '/bridge/stream', { headers, signal: ctl.signal });
             if (!res.ok) {
                 const t = await res.text().catch(() => '');
                 throw new Error(`HTTP ${res.status} ${t.slice(0, 140)}`);
             }
             connected = true;
-            logger.info('[MC桥] 已连接服务器事件流:', cfg.base);
+            logger.info(`[MC桥] 已通过数据包通道连接主服（服务器 ${cfg.base}）`);
             const reader = res.body.getReader();
             const dec = new TextDecoder();
             let buf = '';
@@ -1064,7 +1110,7 @@ export function applyBridgeConfig(force = false) {
     warnedNoBansAt = 0;
 
     stopped = false;
-    logger.info(`[MC桥] 启动（模式 ${cfg.mode || 'env'}）：${cfg.base}${cfg.groupId ? ` 桥接群 ${cfg.groupId}` : '（未配置桥接群，游戏消息不会发到 QQ）'}`);
+    logger.info(`[MC桥] 启动（模式 ${cfg.mode || 'env'}）：服务器 ${cfg.base}（经小钠 MC 客户端的数据包通道）${cfg.groupId ? ` 桥接群 ${cfg.groupId}` : '（未配置桥接群，游戏消息不会发到 QQ）'}`);
     streamLoop();
     return { started: true, mode: cfg.mode, base: cfg.base };
 }

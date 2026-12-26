@@ -60,6 +60,7 @@ public class McEvents {
     private long firstSeq = 1;
     private int streamClients = 0;
     private volatile TextColor tagColor = parseColor("gold");
+    private volatile java.util.function.Consumer<Event> pushHook;
 
     public McEvents(Plugin plugin, int capacity) {
         this.plugin = plugin;
@@ -67,6 +68,9 @@ public class McEvents {
     }
 
     public void setTagColor(String spec) { this.tagColor = parseColor(spec); }
+
+    /** 新事件入队的回调（数据包桥用来实时推给机器人） */
+    public void setPushHook(java.util.function.Consumer<Event> hook) { this.pushHook = hook; }
 
     // ---------- SSE 连接数控制 ----------
     public int streamClients() {
@@ -97,18 +101,36 @@ public class McEvents {
     public void whitelistQuery(String player, String reqId) { push("whitelist_query", player, reqId, false, ""); }
 
     private void push(String type, String player, String text, boolean op, String ip) {
+        Event ev = new Event(nextSeq++, type, player, text, System.currentTimeMillis(), op, ip);
         synchronized (lock) {
-            queue.addLast(new Event(nextSeq++, type, player, text, System.currentTimeMillis(), op, ip));
+            queue.addLast(ev);
             while (queue.size() > capacity) {
                 queue.removeFirst();
                 firstSeq++;
             }
             lock.notifyAll();
         }
+        java.util.function.Consumer<Event> hook = pushHook;
+        if (hook != null) {
+            try { hook.accept(ev); } catch (Exception ignored) {}
+        }
     }
 
     public long lastSeq() {
         synchronized (lock) { return nextSeq - 1; }
+    }
+
+    public long firstSeq() {
+        synchronized (lock) { return firstSeq; }
+    }
+
+    /** 取出 seq > since 的缓冲事件（供数据包桥重放） */
+    public List<Event> after(long since) {
+        synchronized (lock) {
+            List<Event> hit = new ArrayList<>();
+            for (Event e : queue) if (e.seq > since) hit.add(e);
+            return hit;
+        }
     }
 
     /** 等待 since 之后的新事件，最多阻塞 timeoutMs 毫秒；空列表 = 只是超时 */

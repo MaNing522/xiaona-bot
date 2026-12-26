@@ -1,14 +1,9 @@
 package com.xiaona.lobby;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileWriter;
-import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,7 +15,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import javax.imageio.ImageIO;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.title.Title;
@@ -48,11 +42,6 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.MapMeta;
-import org.bukkit.map.MapCanvas;
-import org.bukkit.map.MapPalette;
-import org.bukkit.map.MapRenderer;
-import org.bukkit.map.MapView;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -61,7 +50,6 @@ import org.bukkit.plugin.java.JavaPlugin;
  * - 玩家固定生存模式站在 0,0 虚空平台，反复拉回出生点
  * - 每个玩家互相隐藏，看不到彼此
  * - 快捷栏第 3 格下界之星：右键或背包点击进入主服
- * - 快捷栏第 7 格地图画：赞赏码
  */
 public final class LoginLobby extends JavaPlugin implements Listener {
     private static final long IP_TRUST_MS = 7L * 24 * 60 * 60 * 1000;
@@ -70,7 +58,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     private final Map<String, Long> trustedIps = new ConcurrentHashMap<>();
     private File ipTrustFile;
     private World world;
-    private byte[] donatePixels;
 
     @Override
     public void onEnable() {
@@ -89,7 +76,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         border.setDamageAmount(0);
         border.setWarningDistance(0);
         buildPlatform();
-        donatePixels = loadDonateImage();
         loadIpTrust();
         getServer().getMessenger().registerOutgoingPluginChannel(this, "BungeeCord");
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -171,25 +157,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         rod.setItemMeta(rodMeta);
         p.getInventory().setItem(0, rod);
 
-        ItemStack map = createDonateMap();
-        p.getInventory().setItem(6, map);
-        p.getInventory().setHeldItemSlot(0);
-    }
-
-    private ItemStack createDonateMap() {
-        MapView view = Bukkit.createMap(world);
-        for (MapRenderer renderer : new java.util.ArrayList<>(view.getRenderers())) {
-            view.removeRenderer(renderer);
-        }
-        view.addRenderer(new ImageRenderer(donatePixels));
-
-        ItemStack item = new ItemStack(Material.FILLED_MAP);
-        MapMeta meta = (MapMeta) item.getItemMeta();
-        meta.setMapView(view);
-        meta.displayName(Component.text("赞赏码", NamedTextColor.GOLD));
-        meta.lore(List.of(Component.text("感谢投喂", NamedTextColor.GRAY)));
-        item.setItemMeta(meta);
-        return item;
     }
 
     private void tick() {
@@ -364,7 +331,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             }
             return;
         }
-        // 大厅里禁止用其他物品（末地烛、地图）交互，避免在虚空平台放方块
+        // 大厅里禁止用其他物品交互，避免在虚空平台放方块
         if (e.getAction() == Action.RIGHT_CLICK_BLOCK || e.getAction() == Action.RIGHT_CLICK_AIR) {
             e.setCancelled(true);
         }
@@ -407,47 +374,6 @@ public final class LoginLobby extends JavaPlugin implements Listener {
             getLogger().info("送 " + p.getName() + " 去主服");
         } catch (Throwable t) {
             getLogger().warning("送 " + p.getName() + " 失败：" + t.getMessage());
-        }
-    }
-
-    private byte[] loadDonateImage() {
-        byte[] pixels = new byte[128 * 128];
-        try (InputStream in = getResource("donate.png")) {
-            if (in == null) return pixels;
-            BufferedImage source = ImageIO.read(in);
-            if (source == null) return pixels;
-            BufferedImage scaled = new BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = scaled.createGraphics();
-            g.setColor(Color.WHITE);
-            g.fillRect(0, 0, 128, 128);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(source, 0, 0, 128, 128, null);
-            g.dispose();
-            for (int y = 0; y < 128; y++) {
-                for (int x = 0; x < 128; x++) {
-                    pixels[y * 128 + x] = MapPalette.matchColor(new Color(scaled.getRGB(x, y)));
-                }
-            }
-        } catch (Throwable t) {
-            getLogger().warning("赞赏码图片加载失败：" + t.getMessage());
-        }
-        return pixels;
-    }
-
-    private static final class ImageRenderer extends MapRenderer {
-        private final byte[] pixels;
-
-        private ImageRenderer(byte[] pixels) {
-            this.pixels = pixels;
-        }
-
-        @Override
-        public void render(MapView map, MapCanvas canvas, Player player) {
-            for (int y = 0; y < 128; y++) {
-                for (int x = 0; x < 128; x++) {
-                    canvas.setPixel(x, y, pixels[y * 128 + x]);
-                }
-            }
         }
     }
 

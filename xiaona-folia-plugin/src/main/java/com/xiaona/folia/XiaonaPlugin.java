@@ -22,20 +22,19 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 小钠桥 Folia/Paper 插件入口。
+ * 小钠桥 Paper/Leaves 插件入口。
  *
- * 机器人（Node）仍跑在别处：它主动调用本插件的 HTTP 接口，并挂着 SSE 长连接收游戏事件。
- * 插件只做"MC 服务器侧的桥"，不做端口复用 —— 对外端口的 HTTP 转发由 start.sh 里的 portmux.jar 负责。
+ * 插件不监听任何 HTTP 端口：机器人本机的 MC 客户端以玩家身份进主服，
+ * 双方通过 Minecraft 自定义数据包通道（xiaona:bridge）交换事件与指令。
  */
 public class XiaonaPlugin extends JavaPlugin {
     private Config config;
     private RuntimeToggles toggles;
     private McEvents events;
-    private BridgeServer bridge;
+    private BridgeChannel bridge;
     private BindBoard bindBoard;
     private WhitelistGate whitelistGate;
     private PositionHistory positions;
-    private LicenseStore licenseStore;
     private MotdListener motd;
     private final Map<UUID, BukkitTask> trackTasks = new ConcurrentHashMap<>();
 
@@ -80,6 +79,7 @@ public class XiaonaPlugin extends JavaPlugin {
             mods.run("白名单", () -> {
                 whitelistGate = new WhitelistGate(this, config.whitelist);
                 whitelistGate.setEvents(events);
+                whitelistGate.setStore(getDataFolder().toPath().resolve("data").resolve("whitelist.json"));
             });
         } else {
             mods.skip("白名单", "config.whitelist.enabled=false");
@@ -99,13 +99,6 @@ public class XiaonaPlugin extends JavaPlugin {
             mods.run("位置热力图", () -> positions = new PositionHistory(this, config.heatmap.saveSec));
         } else {
             mods.skip("位置热力图", "config.heatmap.enabled=false");
-        }
-
-        // ---- 卡密：存储始终可用（管理命令要用），外部路由由 config.license.enabled 决定 ----
-        mods.run("卡密存储", () -> licenseStore = new LicenseStore(
-                getDataFolder().toPath().resolve("data").resolve("licenses.json")));
-        if (config.license == null || !config.license.enabled) {
-            mods.skip("卡密接口 /app/license/*", "config.license.enabled=false");
         }
 
         // ---- 进服公告 / 事件监听 / 命令 ----
@@ -131,13 +124,17 @@ public class XiaonaPlugin extends JavaPlugin {
         reportOptional(mods, "Plan 查询", "Plan");
         reportOptional(mods, "Paradigm 封禁", "Paradigm");
 
-        // ---- HTTP 桥（核心出口，起不来要显式记失败）----
-        mods.run("HTTP 桥", () -> {
-            bridge = new BridgeServer(this, getPluginMeta().getVersion(), config, events, toggles,
-                    bindBoard, whitelistGate, positions, licenseStore);
-            bridge.start(config.http.host, config.http.port);
-            bridge.logCapabilities();
-        });
+        // ---- 纯游戏数据包桥（不监听任何端口；起不来要显式记失败）----
+        if (config.bridge == null || !config.bridge.enabled) {
+            mods.skip("数据包桥（纯游戏协议）", "config.bridge.enabled=false");
+        } else {
+            mods.run("数据包桥（纯游戏协议）", () -> {
+                bridge = new BridgeChannel(this, getPluginMeta().getVersion(), config, events, toggles,
+                        bindBoard, whitelistGate, positions);
+                if (!bridge.start()) throw new IllegalStateException("数据包桥启动失败（检查 bridge.secret）");
+                bridge.logCapabilities();
+            });
+        }
 
         // ---- 启动后收尾 ----
         if (whitelistGate != null && whitelistGate.enabled()) whitelistGate.onServerStarted();
@@ -227,6 +224,7 @@ public class XiaonaPlugin extends JavaPlugin {
         if (bindBoard != null) bindBoard.onJoin(p);
         if (positions != null) track(p);
         if (announce && motd != null) motd.sendJoin(p);
+        if (bridge != null) bridge.onPlayerJoin(p);
         RuntimeToggles t = toggles;
         if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
             events.join(p.getName(), p.isOp(), realIpOf(p));
@@ -236,6 +234,7 @@ public class XiaonaPlugin extends JavaPlugin {
     public void onPlayerQuit(Player p, boolean announce) {
         if (p == null) return;
         cancelTrack(p);
+        if (bridge != null) bridge.onPlayerQuit(p);
         RuntimeToggles t = toggles;
         if (announce && t != null && t.enabled && t.chatToBridge && events != null) {
             events.leave(p.getName(), p.isOp());
@@ -362,58 +361,8 @@ public class XiaonaPlugin extends JavaPlugin {
             else sender.sendMessage("未知项：" + sub);
             return true;
         }
-        if ("license".equals(sub)) {
-            onLicenseCommand(sender, args);
-            return true;
-        }
-        sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off|license ...]");
+        sender.sendMessage("用法：/xiaona [list|on|off|mcto on|off|tomc on|off]");
         return true;
-    }
-
-    /** /xiaona license generate <使用次数> <张数> | revoke <卡密> | list */
-    private void onLicenseCommand(CommandSender sender, String[] args) {
-        if (licenseStore == null) {
-            sender.sendMessage("卡密存储未初始化。");
-            return;
-        }
-        if (args.length < 2) {
-            sender.sendMessage("用法：/xiaona license <generate <使用次数> <张数>|revoke <卡密>|list>（次数 -1 = 不限）");
-            return;
-        }
-        String op = args[1].toLowerCase();
-        if ("generate".equals(op)) {
-            int times = args.length >= 3 ? parseInt(args[2], 1) : 1;
-            int count = args.length >= 4 ? parseInt(args[3], 1) : 1;
-            List<String> codes = licenseStore.generate(times, count, "");
-            sender.sendMessage("✅ 已生成 " + codes.size() + " 个卡密（每张 "
-                    + (times < 0 ? "不限次数" : times + " 次使用") + "）：");
-            for (String c : codes) sender.sendMessage("  " + c);
-            return;
-        }
-        if ("revoke".equals(op) && args.length >= 3) {
-            boolean ok = licenseStore.revoke(args[2]);
-            sender.sendMessage(ok ? "✅ 已吊销该卡密，已绑定的设备同时解绑。" : "❌ 没找到这个卡密。");
-            return;
-        }
-        if ("list".equals(op)) {
-            int limit = args.length >= 3 ? parseInt(args[2], 200) : 200;
-            List<Map<String, Object>> list = licenseStore.list(limit);
-            sender.sendMessage("[卡密] 共 " + licenseStore.size() + " 条（正常 "
-                    + licenseStore.count(LicenseStore.STATUS_OK) + " / 次数已用完 "
-                    + licenseStore.exhaustedCount() + " / 已吊销 "
-                    + licenseStore.count(LicenseStore.STATUS_REVOKED) + "）");
-            for (Map<String, Object> m : list) {
-                String dev = String.valueOf(m.get("devices"));
-                Object total = m.get("total");
-                Object rem = m.get("remaining");
-                String times = (total instanceof Integer t && t < 0)
-                        ? "不限次数" : ("剩余 " + rem + "/" + total);
-                sender.sendMessage("  " + m.get("id") + " · " + m.get("status") + " · " + times
-                        + (dev.isEmpty() ? "" : " · " + dev));
-            }
-            return;
-        }
-        sender.sendMessage("用法：/xiaona license <generate <使用次数> <张数>|revoke <卡密>|list>（次数 -1 = 不限）");
     }
 
     private static int parseInt(String s, int def) {
@@ -425,13 +374,10 @@ public class XiaonaPlugin extends JavaPlugin {
     }
 
     private String statusLine() {
-        String net;
-        if (bridge != null && bridge.isRunning()) net = "监听 127.0.0.1:" + bridge.boundPort();
-        else net = "未启动";
+        String net = bridge != null && bridge.isRunning() ? bridge.statusLine() : "数据包桥未启动";
         return "[小钠桥] 整机: " + (toggles.enabled ? "开" : "关")
                 + " | " + net
                 + " | 在线: " + (events == null ? 0 : events.playerCount())
-                + " | 本机连接: " + (events != null && events.streamClients() > 0 ? "已连接" : "未连接")
                 + " | 白名单模式: " + (whitelistGate != null && whitelistGate.enabled() ? "开" : "关")
                 + " | 私聊命令: /xn";
     }
@@ -440,6 +386,6 @@ public class XiaonaPlugin extends JavaPlugin {
     public McEvents events() { return events; }
     public RuntimeToggles toggles() { return toggles; }
     public WhitelistGate whitelistGate() { return whitelistGate; }
-    public BridgeServer bridge() { return bridge; }
+    public BridgeChannel bridge() { return bridge; }
     public PositionHistory positions() { return positions; }
 }
