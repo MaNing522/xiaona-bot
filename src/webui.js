@@ -179,7 +179,7 @@ export function setOwnerNotifier(cb) {
   notifyOwner = cb;
 }
 
-// 试用页聊天回调（由 index.js 注入：以「小锂 · 普通用户」身份跑一轮私聊 AI）
+// 网页直聊回调（由 index.js 注入：仅登录后的所有者可用，以所有者身份跑一轮私聊 AI）
 let trialChat = null;
 let trialReset = null;
 export function setTrialChat(cb) {
@@ -2633,7 +2633,7 @@ async function route(req, res, url) {
     return serveSsqqFile(res, url.pathname);
   }
 
-  // 老旧浏览器兼容页（纯 ES5 + XHR，只保留状态 / 登录 / 试用）
+  // 老旧浏览器兼容页（纯 ES5 + XHR，只保留状态 / 登录 / 网页直聊）
   if (url.pathname === '/legacy' || url.pathname === '/legacy.html') {
     const s = sessionOf(req);
     if (s && s.role !== 'owner') {

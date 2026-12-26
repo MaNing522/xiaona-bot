@@ -44,7 +44,7 @@ a{color:#1677ff}
 
 <div class="card">
   <h1>🤖 小钠控制面板 · 兼容模式</h1>
-  <div class="sub">当前浏览器较旧，已自动切换为精简版；状态、登录、私聊试用可正常使用。
+  <div class="sub">当前浏览器较旧，已自动切换为精简版；状态、登录、网页直聊可正常使用。
     <a href="/console">试试完整面板</a></div>
   <div id="authBox" style="display:none">
     <h2>登录</h2>
@@ -71,9 +71,9 @@ a{color:#1677ff}
   </div>
 </div>
 
-<div class="card">
-  <h2>🧪 私聊试用</h2>
-  <div class="sub" id="trialWho">未登录：以普通用户「小锂」身份试用；登录后按所有者身份试用。</div>
+<div class="card" id="trialCard" style="display:none">
+  <h2>🧪 小钠 · 网页直聊</h2>
+  <div class="sub" id="trialWho">已登录：以所有者身份直聊（# 命令按所有者权限执行）。</div>
   <div class="chat" id="msgs"></div>
   <div class="foot">
     <textarea id="t" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
@@ -105,7 +105,7 @@ function loadStatus(){
       loggedIn=false;
       $('authBox').style.display='block';
       $('statusBox').style.display='none';
-      $('trialWho').textContent='未登录：以普通用户「小锂」身份试用；登录后按所有者身份试用。';
+      $('trialCard').style.display='none';
       return;
     }
     if(code!==200||!d||d.error){
@@ -122,7 +122,8 @@ function loadStatus(){
     setText('stBot',d.botConnected?'已连接':'未连接');
     setText('stPort',d.webuiPort||'—');
     setText('whoLine','所有者：'+(d.owner||'未设置'));
-    $('trialWho').textContent='已登录：以所有者身份试用（# 命令按所有者权限执行）。';
+    $('trialCard').style.display='block';
+    $('trialWho').textContent='已登录：以所有者身份直聊（# 命令按所有者权限执行）。';
   });
 }
 function doLogin(){
