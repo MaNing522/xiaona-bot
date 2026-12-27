@@ -30,9 +30,14 @@ afterEach(() => {
 });
 
 describe('searchSettings', () => {
-  it('未知 provider 回退 baidu', () => {
+  it('未知 provider 回退 deepseek', () => {
     writeCfg({ provider: 'whatever' });
-    expect(searchSettings().provider).toBe('baidu');
+    expect(searchSettings().provider).toBe('deepseek');
+  });
+
+  it('未配置 provider 时默认 deepseek', () => {
+    writeCfg({});
+    expect(searchSettings().provider).toBe('deepseek');
   });
 
   it('limit 非法 / 过大时收敛到 1~50', () => {
@@ -72,7 +77,7 @@ describe('isSearchEnabled（缺配置即关闭）', () => {
 });
 
 describe('webSearch（后端调用与结果归一化）', () => {
-  it('deepseek 后端：调用官方 Search API 并归一化结果', async () => {
+  it('deepseek 后端：走模型内置服务端工具 deepseek_web_search 并归一化 sources', async () => {
     vi.stubEnv('AI_API_KEY', 'sk-test');
     writeCfg({ provider: 'deepseek', limit: 3 });
     const calls = [];
@@ -81,22 +86,60 @@ describe('webSearch（后端调用与结果归一化）', () => {
       return {
         ok: true,
         json: async () => ({
-          results: [
-            { title: '标题A', url: 'https://a.test', summary: '摘要A', snippet: '片段A' },
-            { title: '', url: '', summary: '', snippet: '' },   // 空条目应被丢掉
-            { title: '标题B', url: 'https://b.test', snippet: '片段B' },
-          ],
+          choices: [{
+            message: {
+              content: '模型总结',
+              server_tool_calls: [{
+                calls: [{
+                  type: 'deepseek_web_search',
+                  kind: 'search',
+                  status: 'completed',
+                  sources: [
+                    { title: '标题A', url: 'https://a.test', snippet: '摘要A' },
+                    { title: '', url: '', snippet: '' },   // 空条目应被丢掉
+                    { title: '标题B', url: 'https://b.test', snippet: '片段B' },
+                  ],
+                }],
+              }],
+            },
+          }],
         }),
       };
     });
     const out = await webSearch('测试查询', 2);
-    expect(calls[0].url).toBe('https://api.deepseek.com/v1/tools/search');
+    expect(calls[0].url).toBe('https://api.deepseek.com/chat/completions');
     expect(calls[0].auth).toBe('Bearer sk-test');
-    expect(calls[0].body).toEqual({ query: '测试查询', count: 2 });
+    expect(calls[0].body.model).toBe('deepseek-flash');
+    expect(calls[0].body.tools).toEqual([{ type: 'deepseek_web_search' }]);
+    expect(calls[0].body.query).toBeUndefined();
+    expect(calls[0].body.messages[calls[0].body.messages.length - 1]).toEqual({ role: 'user', content: '测试查询' });
     expect(out).toEqual([
       { title: '标题A', url: 'https://a.test', snippet: '摘要A' },
       { title: '标题B', url: 'https://b.test', snippet: '片段B' },
     ]);
+  });
+
+  it('deepseek 后端：没有 sources 时用 annotations / 总结文本兜底', async () => {
+    vi.stubEnv('AI_API_KEY', 'sk-test');
+    writeCfg({ provider: 'deepseek', limit: 3 });
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      json: async () => ({
+        choices: [{
+          message: {
+            content: '',
+            annotations: [{ type: 'url_citation', url_citation: { title: '引用A', url: 'https://c.test' } }],
+          },
+        }],
+      }),
+    }));
+    expect(await webSearch('q')).toEqual([{ title: '引用A', url: 'https://c.test', snippet: '' }]);
+
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '只有总结文本' } }] }),
+    }));
+    expect(await webSearch('q')).toEqual([{ title: 'DeepSeek 联网搜索', url: '', snippet: '只有总结文本' }]);
   });
 
   it('baidu 后端：走千帆 ai_search，并且不传 model（避免智能总结模式）', async () => {

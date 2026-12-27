@@ -41,7 +41,7 @@
 
 - **AI 对话**：群聊 @ 或含「小钠」关键词触发；私聊直接对话；记忆按人存（跨群通用、带来源群标注），支持联网搜索。
 - **唤起会话**：被叫到之后，接下来即使没有 @ 也没提名字，也会继续判断有没有在跟它说话（像真人被叫住后会接着聊）。额度：首先唤起的人多接几条，别人插嘴只接一条；用完自动回到"不叫不理"。
-- **联网搜索**：接入百度智能搜索（千帆 ai_search），小钠自己判断何时需要搜索（无手动命令）。
+- **联网搜索**：默认走 DeepSeek 模型内置服务端工具（`deepseek_web_search`，复用 `AI_API_KEY`），也可在网页全局设置切换百度智能搜索（千帆 ai_search）/ 自定义接口；小钠自己判断何时需要搜索（无手动命令）。
 - **QQ ↔ 游戏ID 绑定**：**只能在桥接群**里发 `#绑定 <游戏ID>`（其他群和私聊都不行），过图形验证码即可把群里消息转发进游戏（每人最多 3 个）。
 - **游戏桥**：双向聊天转发、进出服/死亡/成就提示、游戏图片转 QQ 真图、公聊限速与重复内容屏蔽。
 - **网页控制面板**：HTTP（默认，可选 HTTPS）+ 登录鉴权 + 图形验证码 + 登录限速；可查看状态、管理权限、以机器人身份发消息、开关功能、人工接管。「全局设置」管默认参数，「会话设置」只改单个群/私聊。
@@ -93,7 +93,7 @@ QQBot/
 │  ├─ binding.js        QQ ↔ 游戏ID 绑定（验证码）
 │  ├─ memory.js         按人记忆（SQLite）   db.js          建表 / FTS5 / 旧数据迁移
 │  ├─ help.js           #帮助 菜单           scheduler.js   定时任务
-│  ├─ search.js         联网搜索（百度智能搜索）
+│  ├─ search.js         联网搜索（默认 DeepSeek 内置联网搜索）
 │  ├─ qzone.js          QQ 空间自动说说（随机间隔 / 自评 / 回复评论）
 │  ├─ notes.js          AI 本地文本笔记（data/notes）
 │  ├─ tts.js            文字转语音           screenshot.js  屏幕 / 网址截图
@@ -222,7 +222,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 ### `.env`（本机）
 
 > **缺配置即停用**：没填的项对应的功能会自动关闭，机器人不会报错崩溃；启动时会打印一份「功能状态」清单。
-> `AI_API_KEY` → AI 对话；`BAIDU_SEARCH_KEY` → 联网搜索；`WEBUI_PASSWORD` → 网页面板；`MC_BRIDGE_URL`+`MC_BRIDGE_SECRET` → MC 服务器桥；`BOT_OWNER` → 授权/审批等主人功能（所有者）。
+> `AI_API_KEY` → AI 对话与默认联网搜索；`BAIDU_SEARCH_KEY` → 百度搜索（搜索后端切到百度时才需要）；`WEBUI_PASSWORD` → 网页面板；`MC_BRIDGE_URL`+`MC_BRIDGE_SECRET` → MC 服务器桥；`BOT_OWNER` → 授权/审批等主人功能（所有者）。
 
 | 分组 | 关键项 | 说明 |
 |---|---|---|
@@ -230,7 +230,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | SnowLuma | `QQ_PATH` / `QQ_AUTOLAUNCH` | 桌面 QQ 路径（留空用默认安装位置）、QQ 未运行时是否自动拉起 |
 | 身份 | `BOT_OWNER` / `BOT_OWNER_BACKUP` / `BOT_ADMINS` | 所有者（最高权限，可增删主人，只能改 `.env` 更换）、主人2（`.env` 写死的主人档，留空不启用）、管理员 |
 | AI | `AI_PROVIDER` / `AI_API_URL` / `AI_API_KEY` / `AI_MODEL` | 服务商（`deepseek`/`openai`/`custom`，默认 deepseek）；URL 与模型留空则用所选服务商的默认值 |
-| 搜索 | `BAIDU_SEARCH_KEY` | 百度智能搜索密钥（千帆 ai_search）；不填则联网搜索关闭 |
+| 搜索 | `BAIDU_SEARCH_KEY` | 百度智能搜索密钥（千帆 ai_search，仅搜索后端切到 `baidu` 时需要；默认 `deepseek` 用 `AI_API_KEY`） |
 | 语音 | `TTS_VOICE_ID` | 玉峰语音合成（kktts，免密钥）；音色 ID 默认甜妹音，列表见 `kktts.php?action=list` |
 | 余额统计 | `#余额矫正 <充值总金额> <已使用> [币种]` | `#余额` 的累计充值/已使用直接用命令设定（元），之后充值在该基数上累加；不设则自首次查询起记账 |
 | 记忆 | `MEMORY_MAX_LONGTERM` / `MEMORY_MAX_AGE_DAYS` | 长期记忆条数上限、消息超时清理天数；每人保留的对话条数见 config.json 的 `memory.maxUserMessages`（5~20） |
@@ -298,7 +298,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | `remember` / `recall_memory` | 写入 / 检索长期记忆 | 普通用户 |
 | `ai_balance` | 查 AI 账户余额（账务） | 管理员 |
 
-> 需联网搜索时，需在 `.env` 配 `BAIDU_SEARCH_KEY`；未配则搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
+> 联网搜索默认走 DeepSeek 内置联网搜索（复用 `AI_API_KEY`）；切到百度后端时才需在 `.env` 配 `BAIDU_SEARCH_KEY`。对应密钥缺失时搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
 
 ---
 

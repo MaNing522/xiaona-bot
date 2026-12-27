@@ -56,7 +56,7 @@
     "unbindRetainDays": 15
   },
   "search": {
-    "provider": "baidu",
+    "provider": "deepseek",
     "customUrl": "",
     "limit": 5
   },

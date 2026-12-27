@@ -758,7 +758,7 @@ const CV_NUM_KEYS={
 const TA_STYLE='width:100%;min-height:64px;margin-top:10px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--card);color:var(--txt);font:inherit;font-size:15px;resize:vertical';
 
 // 搜索 / 图像识别 / MC 桥的名称（供状态页与全局设置显示）
-const SEARCH_NAMES={off:'已关闭',baidu:'百度智能搜索',deepseek:'DeepSeek 搜索',custom:'自定义接口'};
+const SEARCH_NAMES={off:'已关闭',baidu:'百度智能搜索',deepseek:'DeepSeek 联网搜索',custom:'自定义接口'};
 const VISION_NAMES={ai:'AI 主模型',custom:'自定义接口',off:'已关闭'};
 const BRIDGE_NAMES={'':'.env 地址','off':'无连接','loopback':'本地回环','lan':'局域网','public':'公网地址'};
 
@@ -815,10 +815,10 @@ function gcRender(){
   const bridgeMode = Object.prototype.hasOwnProperty.call(BRIDGE_NAMES, String(b.mode||'')) ? String(b.mode||'') : '';
   $('gcfgFunc').innerHTML=
     '<h2 style="font-size:14px;margin:18px 0 4px">联网搜索</h2>'+
-    '<div class="row"><div><label>搜索后端</label><select id="gcSearch"><option value="off">关闭</option><option value="baidu">百度智能搜索</option><option value="deepseek">DeepSeek 搜索</option><option value="custom">自定义接口</option></select></div>'+
+    '<div class="row"><div><label>搜索后端</label><select id="gcSearch"><option value="off">关闭</option><option value="deepseek">DeepSeek 联网搜索</option><option value="baidu">百度智能搜索</option><option value="custom">自定义接口</option></select></div>'+
     '<div><label>返回条数</label><input id="gcSearchLimit" type="number" min="1" max="50" step="1" value="'+(Number(s.limit)||5)+'"></div></div>'+
     '<label>自定义接口地址（仅 custom 后端使用）</label><input id="gcSearchUrl" type="text" value="'+esc(s.customUrl||'')+'" placeholder="https://…/v1/tools/search">'+
-    '<div class="hint">DeepSeek 搜索走官方 Search API，复用 .env 的 AI_API_KEY；百度用 .env 的 BAIDU_SEARCH_KEY；自定义接口的密钥放 .env 的 SEARCH_CUSTOM_KEY（留空则免密钥）。接口需支持 POST {query,count} 并返回 results / references / choices 三种结构之一。</div>'+
+    '<div class="hint">DeepSeek 联网搜索走模型内置服务端工具（deepseek_web_search），复用 .env 的 AI_API_KEY，不调用独立的 Search API；百度用 .env 的 BAIDU_SEARCH_KEY；自定义接口的密钥放 .env 的 SEARCH_CUSTOM_KEY（留空则免密钥）。接口需支持 POST {query,count} 并返回 results / references / choices 三种结构之一。</div>'+
     '<h2 style="font-size:14px;margin:18px 0 4px">图像识别</h2>'+
     '<div class="row"><div><label>识别后端</label><select id="gcVision"><option value="ai">AI 主模型</option><option value="custom">自定义接口</option><option value="off">关闭</option></select></div>'+
     '<div><label>模型名（可选，仅自定义）</label><input id="gcVisionModel" type="text" value="'+esc(v.customModel||'')+'" placeholder="留空由接口决定"></div></div>'+
@@ -863,7 +863,7 @@ function gcRender(){
     '<h2 style="font-size:14px;margin:18px 0 4px">记忆</h2>'+
     '<label>每人保留对话条数（5~20）</label><input id="gcMemMax" type="number" min="5" max="20" step="1" value="'+(Number(mem.maxUserMessages)||12)+'">'+
     '<div class="hint">记忆按「人」存（QQ 号 / 游戏玩家），只记录真正触发 AI 回复的消息；条数越少越省 token，越多越能记住以前聊过的事。来源群会以 [群号] / [私聊] / [游戏] 标注在记忆里。</div>';
-  $('gcSearch').value=Object.prototype.hasOwnProperty.call(SEARCH_NAMES,String(s.provider||'baidu'))?String(s.provider||'baidu'):'baidu';
+  $('gcSearch').value=Object.prototype.hasOwnProperty.call(SEARCH_NAMES,String(s.provider||'deepseek'))?String(s.provider||'deepseek'):'deepseek';
   $('gcVision').value=Object.prototype.hasOwnProperty.call(VISION_NAMES,String(v.provider||'ai'))?String(v.provider||'ai'):'ai';
   $('gcBridge').value=bridgeMode;
   $('gcThink').value=String(ai.thinking!==false);

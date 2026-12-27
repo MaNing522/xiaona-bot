@@ -118,11 +118,11 @@ export const DEFAULTS = {
         unbindRetainDays: 15,  // 解绑记录在网页「绑定管理」里保留多少天，到期自动删除
     },
     // 联网搜索后端（网页「全局设置」可切换）：
-    //   provider = off关闭 | baidu百度智能搜索 | deepseek DeepSeek官方搜索 | custom自定义接口
-    // deepseek 复用 .env 的 AI_API_KEY（官方 Search API，按次计费）；
+    //   provider = off关闭 | deepseek DeepSeek内置联网搜索（默认） | baidu百度智能搜索 | custom自定义接口
+    // deepseek 走模型内置服务端工具 deepseek_web_search（不是独立的 Search API），复用 .env 的 AI_API_KEY；
     // custom 的密钥放 .env 的 SEARCH_CUSTOM_KEY（留空则接口免鉴权访问）。
     search: {
-        provider: 'baidu',
+        provider: 'deepseek',
         // custom 后端：DeepSeek 风格的原始 JSON 搜索接口地址（POST {query,count} → {results:[...]}）
         customUrl: '',
         limit: 5,              // 每次最多返回几条结果（1~50）
