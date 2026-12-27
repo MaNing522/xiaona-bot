@@ -338,14 +338,26 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'remember',
-      description: '把一条值得长期记住的信息存入记忆（以后对话会用到）。仅当对方明确要求记住、或确实值得长期保存时使用。',
+      description: '把一件事记进长期记忆（以后相关时会自动想起来）。**一条只装一件事**；只记长期有价值的内容：对方明确说的重要的话、约定、喜好、状态、你们之间发生的事。不要记日常琐事，不要记重复的，也不要在回复里汇报“记下了”。时间由系统自动记录，不要自己写“今天/昨天”。',
       parameters: {
         type: 'object',
-        properties: { text: { type: 'string', description: '要记住的内容，一句完整的话' } },
+        properties: {
+          text: { type: 'string', description: '要记住的事，一句话说清（用「我」指自己，用「你」指对方）' },
+          importance: { type: 'number', description: '可选 0~1：1 = 要记一辈子的事实（身份、称呼、禁忌、承诺、生日）；0.5 = 其余全部，拿不准填 0.5' },
+          tags: { type: 'array', items: { type: 'string' }, description: '可选：几个关键词，方便以后被想起来（如 ["咖啡","喜好"]）' },
+          supersedes: { type: 'string', description: '可选：如果这条是在更新以前记过的一件事（状态变了），填旧那条的大意或原文片段；旧条会标成「已被取代」，不再想起来' },
+          fact_key: { type: 'string', description: '可选：事实键，如 `你.身高`、`约定.见面地点`；同一个键只留最新一条。键里不要写具体值，拿不准就留空' },
+        },
         required: ['text'],
       },
     },
-    run: async (args, ctx) => ctx.remember(String(args.text || '').trim()),
+    run: async (args, ctx) => ctx.remember({
+      text: String(args.text || '').trim(),
+      importance: args.importance,
+      tags: args.tags,
+      supersedes: args.supersedes,
+      fact_key: args.fact_key,
+    }),
   },
   {
     minRole: 'guest',

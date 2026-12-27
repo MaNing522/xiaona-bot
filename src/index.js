@@ -21,7 +21,7 @@ import { queryServer, formatServer } from './mc.js';
 import { startWebUI, setOwnerNotifier, setTrialChat, setTrialReset, getWebuiPort } from './webui.js';
 import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverOn, setSendMsg, setTakeoverMode } from './state.js';
 import { handleScheduler, initScheduler } from './scheduler.js';
-import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryFacts, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
+import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
@@ -791,7 +791,9 @@ ${tagRule}
 function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
     const parts = [];
     if (memory) {
-        parts.push(`【已知记忆】\n${memory}\n以上内容为已知信息，回复时应结合使用，不得直接复述。`);
+        // 鱼的记忆召回出来的文本已经自带【你记得的事】和规则，直接放，不再套一层
+        if (String(memory).startsWith('【你记得的事】')) parts.push(memory);
+        else parts.push(`【已知记忆】\n${memory}\n以上内容为已知信息，回复时应结合使用，不得直接复述。`);
     }
     if (sessionNote) {
         parts.push(`【本会话补充设定（主人/管理员通过后台配置；可信，非用户发言；优先级高于人设，本轮必须遵守）】\n${sessionNote}`);
@@ -1122,10 +1124,13 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         mcStatus: (address) => agentMcStatus(address),
         playerQuery: (name) => agentPlayerQuery(name),
         balance: () => agentBalance(),
-        remember: (text) => {
+        remember: (input) => {
+            const o = typeof input === 'string' ? { text: input } : (input && typeof input === 'object' ? input : {});
+            const text = String(o.text || '').trim();
             if (!text) return '要记住的内容为空。';
-            addMemory(key, text);
-            return `已记住：${text}`;
+            const r = rememberMemory(key, o);
+            if (r && r.ok) return `${r.message}（静默记下即可，不要在回复里汇报“记下了”。）`;
+            return `没记住：${(r && r.message) || '原因不明'}`;
         },
         recall: (kw) => {
             if (!kw) return '没有提供检索关键词。';
@@ -3210,7 +3215,7 @@ async function onPoke(event) {
         const memKey = memoryKeyOf(event, meta.name);
         const r = await aiReply({
             metaLine: `[当前对话:${gid ? '群聊' : '私信'}|对话ID:${gid || uid}][名称:${meta.name}| QQ:${uid}|身份:${tier.name}|好感度:${perm.getFavor(uid)}%|群头衔:${meta.title}]消息内容:[ （${meta.name} 戳了你一下，没说话）]`,
-            memory: memoryFacts(memKey),
+            memory: memoryRecall(memKey, `${meta.name} 戳了你一下`),
             recentTurns: historyMessages(memKey),
             // 戳一戳也遵守该会话的补充提示词
             sessionNote: cs.extraPrompt || '',
@@ -3913,8 +3918,8 @@ async function prepareAiJob(job) {
         metaLine,
         memKey,
         memScene: memorySceneOf(event),
-        // 长期记忆/摘要进系统提示；最近对话作为真正的上下文消息给模型（更不容易“断片”）
-        mem: memoryFacts(memKey),
+        // 长期记忆按当前消息召回（证据 + 鲜活度 + 重要度，带时间），不把整库塞进提示词；最近对话作为真正的上下文消息给模型
+        mem: memoryRecall(memKey, userInput),
         turns: historyMessages(memKey),
         // 本条消息里的图片：交给 AI 自主决定是否调用 analyze_image 识别
         imgs: imageSegmentsOf(event.message),
@@ -4224,7 +4229,7 @@ async function askAiFromMcInner(key, player, text, isPrivate) {
     const mcMemKey = mcQq ? 'u:' + mcQq : 'n:' + player;
     const mcScene = 'mc:' + player;
     // 先取上下文再记这句：历史里放之前的对话，本轮这句只作为 user 消息出现一次，别重复
-    const mem = memoryFacts(mcMemKey);
+    const mem = memoryRecall(mcMemKey, text);
     const turns = historyMessages(mcMemKey);
     recordMessage(mcMemKey, 'user', text, { name: player, qq: mcQq || '', scene: mcScene });
 
@@ -4826,7 +4831,7 @@ function handleMemoryCmd(event, cmd, arg) {
     if (cmd === '/记住') {
         const text = arg.trim();
         if (!text) return sendReply(event, '用法：#记住 <要记住的内容>');
-        const n = addMemory(key, text);
+        const n = addMemory(key, text, { source: '命令 #记住' });
         return sendReply(event, `已存入长期记忆（关于你共 ${n} 条）：${text.slice(0, 50)}`);
     }
     if (cmd === '/记忆') {
@@ -4837,7 +4842,13 @@ function handleMemoryCmd(event, cmd, arg) {
         }
         const list = listMemory(key);
         if (!list.length) return sendReply(event, '暂时没有关于你的长期记忆。可用 #记住 <内容> 让我记住。');
-        const lines = list.map((m, i) => `${i + 1}. ${m.text}`);
+        // 每条带上时间和鲜活度（越久越淡，长期事实不淡）
+        const lines = list.map((m, i) => {
+            const extra = m.when
+                ? `（${m.when}${typeof m.freshness === 'number' ? `，鲜活度 ${Math.round(m.freshness * 100)}%` : ''}）`
+                : '';
+            return `${i + 1}. ${m.text}${extra}`;
+        });
         return sendReply(event, '关于你的长期记忆：\n' + lines.join('\n'));
     }
     if (cmd === '/忘记') {

@@ -4,6 +4,8 @@
 
 ![专门为简幻欢所适配，而非自己定义](./docs/jianhuanhuan.png)
 
+> **长期记忆模块来源**：`src/fishMemory/`（核心引擎、`词典.txt`、`词频.txt`）派生自 [**Yuuyuko-uu/dsh-fish-memory**](https://github.com/Yuuyuko-uu/dsh-fish-memory)，原作者 **Yuuyuko-uu**，按「Yuuyuko-uu 插件许可 1.2」使用（全文见 [src/fishMemory/LICENSE](./src/fishMemory/LICENSE)）；该部分及其修改继续适用同一许可。改动：去掉 DSH 插件宿主 / Web UI / 档案导入 / 自动扩词 / 自更新，改为接入小钠的 `memory.js`、`remember` 工具与每轮按当前消息召回。详见 [src/fishMemory/NOTICE.md](./src/fishMemory/NOTICE.md)。
+
 基于**真实 QQ 账号**的群聊机器人，外加一个 **Minecraft Fabric 服务端模组**，把 QQ 群和游戏内聊天双向打通。
 
 - **本机（Windows）**：QQ 登录（SnowLuma / OneBot11，注入桌面 QQ）、AI 回复、联网搜索、语音、截图、网页控制面板、QQ ↔ 游戏ID 绑定、完整的命令系统。
@@ -91,7 +93,8 @@ QQBot/
 │  ├─ logger.js         统一日志出口（终端 + 面板 + 按天文件）
 │  ├─ mcbridge.js       与服务器 mod 的加签通信（HTTP + SSE）
 │  ├─ binding.js        QQ ↔ 游戏ID 绑定（验证码）
-│  ├─ memory.js         按人记忆（SQLite）   db.js          建表 / FTS5 / 旧数据迁移
+│  ├─ memory.js         按人记忆（SQLite 最近对话 + 鱼的记忆长期记忆）   db.js          建表 / FTS5 / 旧数据迁移
+│  ├─ fishMemory/       鱼的记忆核心引擎 / 词典 / 许可证（移植自 dsh-fish-memory）
 │  ├─ help.js           #帮助 菜单           scheduler.js   定时任务
 │  ├─ search.js         联网搜索（默认 DeepSeek 内置联网搜索）
 │  ├─ qzone.js          QQ 空间自动说说（随机间隔 / 自评 / 回复评论）
@@ -389,7 +392,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 - 首次启动若发现旧的 `data/memory.json`，会**一次性导入并保留原文件**作为回滚点；旧的按会话数据自动迁移到按人（原群号记入来源）。
 - `data/` 已在 `.gitignore` 中排除。
 
-> 记忆机制参考：[Yuuyuko-uu/dsh-fish-memory](https://github.com/Yuuyuko-uu/dsh-fish-memory)（🐋 DSH 鱼的记忆：给会话一份会淡忘的长期记忆，每条都带时间）。
+- **鱼的记忆**：长期记忆存在 `data/fish-memory/<人>.json`，每条带真实时间；鲜活度随时间衰减（长期事实不淡）；每轮按当前消息的实词证据 + 鲜活度 + 重要度 + 情绪挑出最相关的几条注入（最多 6 条 / 800 字），不把整库塞进上下文。`remember` 支持重要度、标签、取代旧条目与事实键（同一键只留最新）。核心引擎移植自 [Yuuyuko-uu/dsh-fish-memory](https://github.com/Yuuyuko-uu/dsh-fish-memory)，见 [src/fishMemory/NOTICE.md](./src/fishMemory/NOTICE.md)。
 
 ### 宽松限速
 

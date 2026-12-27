@@ -16,6 +16,19 @@
 import path from 'path';
 import { openMemoryDb, isDbEmpty, importLegacyJson } from './db.js';
 import { logger } from './logger.js';
+import {
+  initFishMemory,
+  setFishMaxLongterm,
+  fishRemember,
+  fishList,
+  fishRemove,
+  fishClear,
+  fishSearch,
+  fishImportLegacy,
+  fishRecall,
+  noteUserSpeech,
+  relTime,
+} from './fishMemory/engine.js';
 
 let db = null;
 
@@ -30,6 +43,9 @@ const CFG = {
   contextRecent: 20, // 每次对话注入给 AI 的「最近对话」条数
 };
 
+/** 已经喂过「说话尺」的键（首次用到时从历史消息补齐，之后随 recordMessage 增量喂） */
+const speechSeeded = new Set();
+
 function clampUserMessages(n) {
   const v = Math.round(Number(n));
   if (!Number.isFinite(v)) return CFG.maxUserMessages;
@@ -37,6 +53,7 @@ function clampUserMessages(n) {
 }
 
 export function initMemory(saveDir, cfg = {}) {
+  CFG.maxLongterm = 50;
   if (cfg.maxUserMessages !== undefined) CFG.maxUserMessages = clampUserMessages(cfg.maxUserMessages);
   for (const k of ['maxLongterm', 'maxAgeDays', 'contextRecent']) {
     const v = Number(cfg[k]);
@@ -55,8 +72,37 @@ export function initMemory(saveDir, cfg = {}) {
   // 库为空且存在旧的 memory.json → 一次性导入（原文件保留）
   if (isDbEmpty(db)) importLegacyJson(db, path.join(saveDir, 'memory.json'));
   migrateLegacyConvKeys();
+  // 长期记忆改用「鱼的记忆」：每人一份 JSON，带时间、会淡忘、按证据召回
+  initFishMemory(path.join(saveDir, 'fish-memory'), { maxLongterm: CFG.maxLongterm });
+  speechSeeded.clear();
+  migrateLongtermToFish();
   trimAllUsers();
   pruneAge();
+}
+
+/**
+ * 把旧 SQLite 长期记忆表搬到鱼的记忆里（保留原 id 与时间），搬完清空旧表。
+ * 重复启动时按 id / 文本去重，不会重复导入。
+ */
+function migrateLongtermToFish() {
+  let rows;
+  try {
+    rows = db.prepare('SELECT conv_key, id, text, ts FROM memory ORDER BY rowid').all();
+  } catch (e) {
+    logger.warn('[记忆] 读取旧长期记忆失败:', e.message);
+    return;
+  }
+  if (!rows.length) return;
+  const byKey = new Map();
+  for (const r of rows) {
+    const k = String(r.conv_key);
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push({ id: String(r.id), text: String(r.text || ''), t: Number(r.ts) || Date.now() });
+  }
+  let moved = 0;
+  for (const [k, items] of byKey) moved += fishImportLegacy(k, items);
+  db.prepare('DELETE FROM memory').run();
+  if (moved) logger.info(`[记忆] 已把 ${moved} 条旧长期记忆迁到「鱼的记忆」（带时间、会淡忘、按证据想起）`);
 }
 
 /**
@@ -68,6 +114,11 @@ export function setMemoryOptions(cfg = {}) {
   if (cfg.maxUserMessages !== undefined) CFG.maxUserMessages = clampUserMessages(cfg.maxUserMessages);
   const ctx = Number(cfg.contextRecent);
   if (Number.isFinite(ctx) && ctx > 0) CFG.contextRecent = ctx;
+  const ml = Number(cfg.maxLongterm);
+  if (Number.isFinite(ml) && ml > 0) {
+    CFG.maxLongterm = ml;
+    setFishMaxLongterm(ml);
+  }
   trimAllUsers();
 }
 
@@ -181,6 +232,7 @@ function lineOf(m) {
  *   发言人（群名片/昵称 + QQ号），以及当时的来源会话（g:群号 / p:QQ号 / mc:玩家）
  */
 export function recordMessage(key, role, text, who) {
+  if (String(role) === 'user') ensureSpeech(String(key));
   db.prepare(
     'INSERT INTO messages(conv_key, role, content, name, qq, is_bot, scene, ts) VALUES (?,?,?,?,?,?,?,?)',
   ).run(
@@ -193,53 +245,59 @@ export function recordMessage(key, role, text, who) {
     who && who.scene ? String(who.scene) : '',
     Date.now(),
   );
+  if (String(role) === 'user') noteUserSpeech(String(key), String(text));
   trimUser(String(key));
 }
 
-/** 保存长期记忆（#记住），返回当前条数 */
-export function addMemory(key, text) {
-  const t = Date.now();
-  const id = 'M' + t.toString(36) + Math.random().toString(36).slice(2, 6);
-  db.prepare('INSERT INTO memory(id, conv_key, text, ts) VALUES (?,?,?,?)').run(
-    id,
-    String(key),
-    String(text).trim(),
-    t,
-  );
-  // 超上限就丢最老的
-  const ids = db.prepare('SELECT id FROM memory WHERE conv_key = ? ORDER BY rowid').all(String(key));
-  if (ids.length > CFG.maxLongterm) {
-    const del = db.prepare('DELETE FROM memory WHERE id = ?');
-    for (const r of ids.slice(0, ids.length - CFG.maxLongterm)) del.run(r.id);
-    return CFG.maxLongterm;
-  }
-  return ids.length;
+/** 首次用到某人的「说话尺」时，用已有历史消息补齐（最多 200 条），避免重启后门槛失效 */
+function ensureSpeech(key) {
+  const k = String(key);
+  if (speechSeeded.has(k)) return;
+  speechSeeded.add(k);
+  if (!db) return;
+  try {
+    const rows = db
+      .prepare("SELECT content FROM messages WHERE conv_key = ? AND role = 'user' ORDER BY id DESC LIMIT 200")
+      .all(k);
+    for (let i = rows.length - 1; i >= 0; i -= 1) noteUserSpeech(k, rows[i].content);
+  } catch { /* 历史补齐失败不影响新消息 */ }
 }
 
-/** 列出长期记忆（按写入顺序） */
+/**
+ * 保存长期记忆（#记住），返回当前条数。
+ * 底层是「鱼的记忆」：每条带真实时间、会淡忘、可被证据召回。
+ * @param {object} [opts] 可带 importance / emotion / tags / fact_key / supersedes / source
+ */
+export function addMemory(key, text, opts = {}) {
+  const o = typeof opts === 'object' && opts ? opts : {};
+  fishRemember(
+    String(key),
+    { ...o, text, source: o.source || '命令' },
+    { quota: false, maxLongterm: CFG.maxLongterm },
+  );
+  return fishList(String(key)).length;
+}
+
+/** 列出长期记忆（按写入顺序；带时间、重要度、鲜活度） */
 export function listMemory(key) {
-  return db
-    .prepare('SELECT id, text, ts FROM memory WHERE conv_key = ? ORDER BY rowid')
-    .all(String(key))
-    .map((r) => ({ id: r.id, text: r.text, t: r.ts }));
+  return fishList(String(key));
 }
 
 /** 删除单条长期记忆（按序号 1 起） */
 export function removeMemory(key, index) {
-  const rows = db.prepare('SELECT id FROM memory WHERE conv_key = ? ORDER BY rowid').all(String(key));
-  if (index < 1 || index > rows.length) return false;
-  db.prepare('DELETE FROM memory WHERE id = ?').run(rows[index - 1].id);
-  return true;
+  return fishRemove(String(key), index);
 }
 
 /** 清空某个人的全部记忆（长期 + 历史消息 + 旧摘要） */
 export function clearMemory(key) {
   const k = String(key);
+  const hadFish = fishClear(k);
+  speechSeeded.delete(k);
   const n =
     Number(db.prepare('SELECT count(*) AS n FROM memory WHERE conv_key = ?').get(k).n) +
     Number(db.prepare('SELECT count(*) AS n FROM messages WHERE conv_key = ?').get(k).n) +
     Number(db.prepare('SELECT count(*) AS n FROM summary WHERE conv_key = ?').get(k).n);
-  if (!n) return false;
+  if (!hadFish && !n) return false;
   db.prepare('DELETE FROM messages WHERE conv_key = ?').run(k);
   db.prepare('DELETE FROM summary WHERE conv_key = ?').run(k);
   db.prepare('DELETE FROM memory WHERE conv_key = ?').run(k);
@@ -312,7 +370,12 @@ export function searchMemory(key, kw) {
   }
 
   const out = [];
-  if (hit.mem.length) out.push('【长期记忆】\n' + hit.mem.map((m) => '- ' + m.text).join('\n'));
+  // 长期记忆来自「鱼的记忆」：命中时附上相对时间，AI 才知道是什么时候的事
+  const now = Date.now();
+  const fishHits = fishSearch(ck, k, now);
+  if (fishHits.length) {
+    out.push('【长期记忆】\n' + fishHits.map((m) => `- ${m.at ? relTime(Date.parse(m.at), now) + '：' : ''}${m.text}`).join('\n'));
+  }
   if (hit.sum.length) out.push('【对话摘要】\n' + hit.sum.map((m) => '- ' + m.text).join('\n'));
   if (hit.rec.length) {
     out.push('【最近对话】\n' + hit.rec.map((m) => lineOf({ ...m, role: m.role })).join('\n'));
@@ -335,10 +398,10 @@ function takeCount(limit) {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : CFG.contextRecent;
 }
 
-/** 只取长期记忆 + 对话摘要（不含最近对话），给系统提示用 */
+/** 只取长期记忆 + 对话摘要（不含最近对话）；给测试与兼容调用用 */
 export function memoryFacts(key) {
   const k = String(key);
-  const lt = db.prepare('SELECT text FROM memory WHERE conv_key = ? ORDER BY rowid').all(k);
+  const lt = fishList(k);
   const sum = db
     .prepare('SELECT text FROM summary WHERE conv_key = ? ORDER BY id DESC LIMIT 3')
     .all(k)
@@ -347,6 +410,40 @@ export function memoryFacts(key) {
   if (lt.length) parts.push('【长期记忆】\n' + lt.map((m) => `- ${m.text}`).join('\n'));
   if (sum.length) parts.push('【对话摘要】\n' + sum.map((m) => `- ${m.text}`).join('\n'));
   return parts.join('\n');
+}
+
+/**
+ * 按当前消息召回相关长期记忆（「鱼的记忆」核心）：不是把整库塞进提示词，
+ * 而是按证据（稀有的实词）、鲜活度、重要度、情绪挑出真正相关的几条，每条带时间。
+ * 无命中返回空串（不硬凑）。
+ * @param {string} key 记忆键
+ * @param {string} query 当前这句用户消息
+ * @returns {string}
+ */
+export function memoryRecall(key, query) {
+  if (!db) return '';
+  const k = String(key);
+  ensureSpeech(k);
+  try {
+    return fishRecall(k, String(query || '')).text || '';
+  } catch (e) {
+    logger.warn('[记忆] 召回失败（不影响对话）:', e.message);
+    return '';
+  }
+}
+
+/**
+ * AI 的 remember 工具：写入「鱼的记忆」，带重要度 / 标签 / 事实键 / 取代，每天有配额。
+ * @param {string} key
+ * @param {string|object} input 文本或 {text, importance, emotion, tags, supersedes, fact_key}
+ */
+export function rememberMemory(key, input) {
+  const o = typeof input === 'string' ? { text: input } : (input && typeof input === 'object' ? input : {});
+  return fishRemember(
+    String(key),
+    { ...o, source: o.source || '她自己记的' },
+    { quota: true, maxLongterm: CFG.maxLongterm },
+  );
 }
 
 export function memoryContext(key, limit) {

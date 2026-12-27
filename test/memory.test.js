@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   initMemory,
   setMemoryOptions,
@@ -12,6 +13,8 @@ import {
   clearMemory,
   memoryContext,
   memoryFacts,
+  memoryRecall,
+  rememberMemory,
   historyMessages,
   historyContext,
   recentChatLines,
@@ -215,6 +218,52 @@ describe('searchMemory', () => {
     expect(searchMemory('u:1', '临时记住')).toBe('');
   });
 });
+
+describe('鱼的记忆接入（长期记忆按需召回 / 带时间 / 旧表迁移）', () => {
+  it('memoryRecall 按当前消息只召回相关记忆，并带相对时间', () => {
+    initMemory(dir);
+    rememberMemory('u:20001', { text: '主人喜欢喝美式咖啡', tags: ['咖啡'] });
+    rememberMemory('u:20001', { text: '周末要去打羽毛球', tags: ['羽毛球'] });
+    const hit = memoryRecall('u:20001', '我想喝咖啡');
+    expect(hit).toContain('【你记得的事】');
+    expect(hit).toContain('主人喜欢喝美式咖啡');
+    expect(hit).toMatch(/今天 \d{2}:\d{2}：主人喜欢喝美式咖啡/);
+    expect(hit).not.toContain('羽毛球');
+    expect(memoryRecall('u:20001', '今天天气怎么样')).toBe('');
+  });
+
+  it('rememberMemory 支持重要度 / 标签 / 事实键', () => {
+    initMemory(dir);
+    const r1 = rememberMemory('u:20002', { text: '你身高一米七', importance: 0.5, fact_key: '你.身高', tags: ['身高'] });
+    expect(r1.ok).toBe(true);
+    const r2 = rememberMemory('u:20002', { text: '你长到一米七五了', importance: 0.5, fact_key: '你.身高' });
+    expect(r2.ok).toBe(true);
+    const list = listMemory('u:20002');
+    expect(list).toHaveLength(1);
+    expect(list[0].text).toBe('你长到一米七五了');
+    expect(list[0].factKey).toBe('你.身高');
+  });
+
+  it('旧的 SQLite memory 表会在启动时迁到鱼的记忆，并保留原时间', () => {
+    const ts = Date.now() - 3 * 86400000;
+    const dbFile = path.join(dir, 'memory.db');
+    // 先建一个旧库，只写 memory 表（模拟升级前的数据）
+    const old = new DatabaseSync(dbFile);
+    old.exec('CREATE TABLE memory (id TEXT PRIMARY KEY, conv_key TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL)');
+    old.prepare('INSERT INTO memory(id, conv_key, text, ts) VALUES (?,?,?,?)').run('Mlegacy1', 'u:20003', '旧表里的长期记忆', ts);
+    old.close();
+
+    initMemory(dir);
+    const list = listMemory('u:20003');
+    expect(list.map((m) => m.text)).toEqual(['旧表里的长期记忆']);
+    expect(list[0].id).toBe('Mlegacy1');
+    expect(dateDiffDays(list[0].at)).toBeGreaterThanOrEqual(2);
+  });
+});
+
+function dateDiffDays(iso) {
+  return Math.round((Date.now() - Date.parse(iso)) / 86400000);
+}
 
 describe('旧数据迁移（会话键 → 人）', () => {
   it('带 QQ 号的旧消息迁到 u:QQ号，原会话键记入来源', () => {
