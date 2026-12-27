@@ -83,7 +83,7 @@ describe('recordMessage / memoryContext（按人记忆）', () => {
     expect(ctx).not.toContain('【对话摘要】');
   });
 
-  it('上限会被夹在 5~20（配 2 按 5、配 99 按 20）', () => {
+  it('上限会被夹在 5~100（配 2 按 5、配 200 按 100）', () => {
     initMemory(dir, { maxUserMessages: 2 });
     for (let i = 1; i <= 7; i++) recordMessage('u:1', 'user', `少${i}`);
     const ctx = memoryContext('u:1');
@@ -93,10 +93,10 @@ describe('recordMessage / memoryContext（按人记忆）', () => {
     closeMemory();
     fs.rmSync(dir, { recursive: true, force: true });
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-memory-'));
-    initMemory(dir, { maxUserMessages: 99 });
+    initMemory(dir, { maxUserMessages: 200 });
     for (let i = 1; i <= 25; i++) recordMessage('u:2', 'user', `多${i}`);
-    expect(memoryContext('u:2', 50)).toContain('多6');
-    expect(memoryContext('u:2', 50)).not.toContain('多5');
+    expect(memoryContext('u:2', 50)).toContain('多1');
+    expect(memoryContext('u:2', 50)).toContain('多25');
   });
 
   it('memoryContext 可显式指定本次注入条数', () => {

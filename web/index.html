@@ -857,11 +857,11 @@ function gcRender(){
     '<div><label>思考强度</label><select id="gcEffort"><option value="auto">跟随模型默认</option><option value="low">低</option><option value="high">高</option><option value="max">最高</option></select></div>'+
     '</div>'+
     '<div class="row">'+
-    '<div><label>上下文条数（5~50）</label><input id="gcCtx" type="number" min="5" max="50" step="1" value="'+(Number(ai.contextMessages)||20)+'"></div>'+
+    '<div><label>上下文条数（5~100）</label><input id="gcCtx" type="number" min="5" max="100" step="1" value="'+(Number(ai.contextMessages)||40)+'"></div>'+
     '<div><label>温度（0~2）</label><input id="gcTemp" type="number" min="0" max="2" step="0.1" value="'+(Number(ai.temperature))+'"></div>'+
     '</div>'+
     '<h2 style="font-size:14px;margin:18px 0 4px">记忆</h2>'+
-    '<label>每人保留对话条数（5~20）</label><input id="gcMemMax" type="number" min="5" max="20" step="1" value="'+(Number(mem.maxUserMessages)||12)+'">'+
+    '<label>每人保留对话条数（5~100）</label><input id="gcMemMax" type="number" min="5" max="100" step="1" value="'+(Number(mem.maxUserMessages)||40)+'">'+
     '<div class="hint">记忆按「人」存（QQ 号 / 游戏玩家），只记录真正触发 AI 回复的消息；条数越少越省 token，越多越能记住以前聊过的事。来源群会以 [群号] / [私聊] / [游戏] 标注在记忆里。</div>';
   $('gcSearch').value=Object.prototype.hasOwnProperty.call(SEARCH_NAMES,String(s.provider||'deepseek'))?String(s.provider||'deepseek'):'deepseek';
   $('gcVision').value=Object.prototype.hasOwnProperty.call(VISION_NAMES,String(v.provider||'ai'))?String(v.provider||'ai'):'ai';
@@ -1081,8 +1081,8 @@ $('gcSave').onclick=async()=>{  const body={chat:{botReply:$('gcReply').value===
       customUrl:$('gcAsrUrl').value.trim(),customModel:$('gcAsrModel').value.trim()},
     bridge:{mode:$('gcBridge').value,port:Number($('gcBridgePort').value)||25565,lanHost:$('gcBridgeLan').value.trim(),publicUrl:$('gcBridgePub').value.trim()},
     ai:{thinking:$('gcThink').value==='true',reasoningEffort:$('gcEffort').value,
-      contextMessages:Number($('gcCtx').value)||20,temperature:$('gcTemp').value===''?0.7:Number($('gcTemp').value)},
-    memory:{maxUserMessages:Number($('gcMemMax').value)||12},
+      contextMessages:Number($('gcCtx').value)||40,temperature:$('gcTemp').value===''?0.7:Number($('gcTemp').value)},
+    memory:{maxUserMessages:Number($('gcMemMax').value)||40},
     qzone:{enabled:$('qzOn').value==='true',minDays:Number($('qzMin').value),maxDays:Number($('qzMax').value),
       commentEvery:Number($('qzEvery').value),replyComments:$('qzReply').value==='true',
       checkMinutes:Number($('qzCheck').value),ugcRight:Number($('qzRight').value),

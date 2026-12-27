@@ -305,7 +305,7 @@ function readBody(req) {
 }
 
 // ---------- 全局设置的取值校正（AI / 记忆） ----------
-/** AI 段：思考开关、思考强度白名单、上下文 5~50 条、温度 0~2 */
+/** AI 段：思考开关、思考强度白名单、上下文 5~100 条、温度 0~2 */
 function normalizeAi(raw) {
   const a = raw && typeof raw === 'object' ? raw : {};
   const effort = String(a.reasoningEffort || 'auto').trim().toLowerCase();
@@ -315,18 +315,18 @@ function normalizeAi(raw) {
   return {
     thinking: a.thinking !== false,
     reasoningEffort: ['auto', 'low', 'high', 'max'].includes(effort) ? effort : 'auto',
-    contextMessages: Number.isFinite(ctx) ? Math.min(50, Math.max(5, Math.round(ctx))) : 20,
+    contextMessages: Number.isFinite(ctx) ? Math.min(100, Math.max(5, Math.round(ctx))) : 40,
     temperature: Number.isFinite(temp) ? Math.min(2, Math.max(0, temp)) : 0.7,
     runTimeoutSec: Number.isFinite(runSec) ? Math.min(600, Math.max(30, Math.round(runSec))) : 120,
   };
 }
 
-/** 记忆段：每人保留 5~20 条 */
+/** 记忆段：每人保留 5~100 条 */
 function normalizeMemory(raw) {
   const m = raw && typeof raw === 'object' ? raw : {};
   const n = Number(m.maxUserMessages);
   return {
-    maxUserMessages: Number.isFinite(n) ? Math.min(20, Math.max(5, Math.round(n))) : 12,
+    maxUserMessages: Number.isFinite(n) ? Math.min(100, Math.max(5, Math.round(n))) : 40,
   };
 }
 
@@ -3453,7 +3453,7 @@ async function route(req, res, url) {
     }
     // 空间动态参数做边界校正：间隔 1~7 天、评论频率 0~10、查看权限只允许支持的值
     next.qzone = normalizeQzone(next.qzone);
-    // AI / 记忆参数做边界校正：上下文 5~50 条、温度 0~2、每人记忆 5~20 条、思考强度只认已知值
+    // AI / 记忆参数做边界校正：上下文 5~100 条、温度 0~2、每人记忆 5~100 条、思考强度只认已知值
     next.ai = normalizeAi(next.ai);
     next.memory = normalizeMemory(next.memory);
     // 语音：TTS 后端只认 xiaomi / edge（空=自动），ASR 只认 mimo / local / custom

@@ -133,7 +133,7 @@ export function aiSettings() {
   return {
     thinking: a.thinking !== false,
     reasoningEffort: ['low', 'high', 'max'].includes(effort) ? effort : 'auto',
-    contextMessages: Number.isFinite(ctx) ? Math.min(50, Math.max(5, Math.round(ctx))) : 20,
+    contextMessages: Number.isFinite(ctx) ? Math.min(100, Math.max(5, Math.round(ctx))) : 40,
     temperature: Number.isFinite(temp) ? Math.min(2, Math.max(0, temp)) : 0.7,
   };
 }

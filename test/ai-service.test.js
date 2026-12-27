@@ -98,13 +98,13 @@ describe('思考开关 / 强度（config.json 的 ai 段）', () => {
     expect(reasoningParams({})).toEqual({});
   });
 
-  it('aiSettings 把上下文条数夹到 5~50、温度夹到 0~2', () => {
+  it('aiSettings 把上下文条数夹到 5~100、温度夹到 0~2', () => {
     expect(aiSettings().contextMessages).toBeGreaterThanOrEqual(5);
-    expect(aiSettings().contextMessages).toBeLessThanOrEqual(50);
+    expect(aiSettings().contextMessages).toBeLessThanOrEqual(100);
     config().ai.contextMessages = 999;
     config().ai.temperature = 9;
     const s = aiSettings();
-    expect(s.contextMessages).toBe(50);
+    expect(s.contextMessages).toBe(100);
     expect(s.temperature).toBe(2);
     config().ai.contextMessages = 1;
     config().ai.temperature = -1;

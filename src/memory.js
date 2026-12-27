@@ -7,7 +7,7 @@
 // 这样 AI 读记忆时仍然知道"这句话是在哪个群说的"。
 //
 // 只记录**触发过 AI 回复**的对话（由 index.js 在真正调用 AI 时写入），
-// 每人最多保留 maxUserMessages 条（5~20，config.json 的 memory.maxUserMessages）。
+// 每人最多保留 maxUserMessages 条（5~100，config.json 的 memory.maxUserMessages）。
 //
 // 长期记忆（#记住）同样按人存；旧的按会话数据会在首次启动时迁移：
 //   带 QQ 号的 user 消息 → u:QQ号，原会话键写进 scene（AI 行没有发言人，留在旧键下）。
@@ -32,15 +32,15 @@ import {
 
 let db = null;
 
-/** 每人最多保留几条「触发过 AI」的消息：只允许 5~20 */
+/** 每人最多保留几条「触发过 AI」的消息：只允许 5~100 */
 const MIN_USER_MESSAGES = 5;
-const MAX_USER_MESSAGES = 20;
+const MAX_USER_MESSAGES = 100;
 
 const CFG = {
-  maxUserMessages: 12, // 每个用户保留的对话条数（5~20）
+  maxUserMessages: 40, // 每个用户保留的对话条数（5~100）
   maxLongterm: 50, // 长期记忆条数上限
   maxAgeDays: 30, // 超过该天数的消息/摘要自动清理
-  contextRecent: 20, // 每次对话注入给 AI 的「最近对话」条数
+  contextRecent: 40, // 每次对话注入给 AI 的「最近对话」条数
 };
 
 /** 已经喂过「说话尺」的键（首次用到时从历史消息补齐，之后随 recordMessage 增量喂） */

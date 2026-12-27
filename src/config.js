@@ -82,20 +82,20 @@ export const DEFAULTS = {
     // AI 模型行为（网页「全局设置」可改，热加载生效）：
     //   thinking       是否让模型先思考（关闭后回复更快、更省钱）
     //   reasoningEffort 思考强度：auto 跟随模型默认 / low / high / max（DeepSeek 2026 的取值）
-    //   contextMessages 每次注入给 AI 的「最近对话」条数（5~50）
+    //   contextMessages 每次注入给 AI 的「最近对话」条数（5~100）
     //   temperature     采样温度（0~2）
     //   runTimeoutSec   单轮 AI 总超时（30~600 秒）：卡住就中止，别堵住同会话后面的消息
     ai: {
         thinking: true,
         reasoningEffort: 'auto',
-        contextMessages: 20,
+        contextMessages: 40,
         temperature: 0.7,
         runTimeoutSec: 120,
     },
     // 记忆按「人」存（QQ号 / 游戏玩家），不按会话；每人只留触发过 AI 的最近若干条
     memory: {
-        maxUserMessages: 12,   // 5~20（超出范围会在 memory.js 里被夹到边界）
-        expectedHistory: 20,   // AI 用 read_history 又不指定条数时，默认拉多少条历史（1~100）
+        maxUserMessages: 40,   // 5~100（超出范围会在 memory.js 里被夹到边界）
+        expectedHistory: 40,   // AI 用 read_history 又不指定条数时，默认拉多少条历史（1~200）
     },
     // 会话层的全局默认（网页「会话管理」里会话可单独覆盖，见 chatSettings.js）
     chat: {

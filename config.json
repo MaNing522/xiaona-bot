@@ -30,11 +30,12 @@
   "ai": {
     "thinking": true,
     "reasoningEffort": "auto",
-    "contextMessages": 20,
+    "contextMessages": 40,
     "temperature": 0.7
   },
   "memory": {
-    "maxUserMessages": 12
+    "maxUserMessages": 40,
+    "expectedHistory": 40
   },
   "chat": {
     "botReply": true,

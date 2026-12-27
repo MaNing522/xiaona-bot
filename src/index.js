@@ -1054,11 +1054,11 @@ async function describeGeneratedImage(file, question) {
 
 /**
  * read_history 不填条数时默认拉多少条（config.json 的 memory.expectedHistory）。
- * 夹在 1~100，配置写坏了也不至于一次拉爆上下文。
+ * 夹在 1~200，配置写坏了也不至于一次拉爆上下文。
  */
 function expectedHistoryCount() {
     const n = Number(cfg.memory && cfg.memory.expectedHistory);
-    return Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n)) : 20;
+    return Number.isFinite(n) && n > 0 ? Math.min(200, Math.round(n)) : 40;
 }
 
 /**
@@ -1143,7 +1143,7 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         // AI 自己决定拉多少条历史；不填就按 config.json 的 memory.expectedHistory
         readHistory: (count) => {
             const n = Number(count);
-            const take = Number.isFinite(n) && n > 0 ? Math.min(100, Math.round(n)) : expectedHistoryCount();
+            const take = Number.isFinite(n) && n > 0 ? Math.min(200, Math.round(n)) : expectedHistoryCount();
             return historyContext(key, take) || '没有找到和这个人的历史聊天记录。';
         },
         // 看自己发过的 QQ 空间说说（只有自己发的，不含别人的空间）

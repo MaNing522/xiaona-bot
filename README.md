@@ -236,8 +236,8 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | 搜索 | `BAIDU_SEARCH_KEY` | 百度智能搜索密钥（千帆 ai_search，仅搜索后端切到 `baidu` 时需要；默认 `deepseek` 用 `AI_API_KEY`） |
 | 语音 | `TTS_VOICE_ID` | 玉峰语音合成（kktts，免密钥）；音色 ID 默认甜妹音，列表见 `kktts.php?action=list` |
 | 余额统计 | `#余额矫正 <充值总金额> <已使用> [币种]` | `#余额` 的累计充值/已使用直接用命令设定（元），之后充值在该基数上累加；不设则自首次查询起记账 |
-| 记忆 | `MEMORY_MAX_LONGTERM` / `MEMORY_MAX_AGE_DAYS` | 长期记忆条数上限、消息超时清理天数；每人保留的对话条数见 config.json 的 `memory.maxUserMessages`（5~20） |
-| AI / 上下文 | config.json 的 `ai` 段 | `thinking` 是否思考、`reasoningEffort` 思考强度（auto/low/high/max）、`contextMessages` 注入条数（5~50）、`temperature`；网页「全局设置」可改，热加载生效 |
+| 记忆 | `MEMORY_MAX_LONGTERM` / `MEMORY_MAX_AGE_DAYS` | 长期记忆条数上限、消息超时清理天数；每人保留的对话条数见 config.json 的 `memory.maxUserMessages`（5~100，默认 40） |
+| AI / 上下文 | config.json 的 `ai` 段 | `thinking` 是否思考、`reasoningEffort` 思考强度（auto/low/high/max）、`contextMessages` 注入条数（5~100，默认 40）、`temperature`；网页「全局设置」可改，热加载生效 |
 | 唤起会话 | `ENGAGE_DEBUG` | 置 `true` 打印唤起判断的额度消耗，便于排查 |
 | 面板 | `WEBUI_HOST` / `WEBUI_HTTPS` / `WEBUI_PORT` / `WEBUI_HTTP_PORT` / `WEBUI_USER` / `WEBUI_PASSWORD` | 密码留空则面板不启动；默认 HTTP 80，设 `WEBUI_HTTPS=true` 即切回 HTTPS（443）；`WEBUI_HTTP_PORT` 为 HTTP→HTTPS 跳转端口，仅 HTTPS 模式生效（0=关闭） |
 | 面板证书 | `WEBUI_TLS_TRUST` / `OPENSSL_BIN` | 仅 `WEBUI_HTTPS=true` 时生效；默认 `true` 自动把本地根 CA 装进当前用户受信任根证书（Chrome/Edge 不再报不安全）；设 `false` 不改系统证书库。`OPENSSL_BIN` 指定 openssl 路径 |
@@ -386,7 +386,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 记忆存在 `data/memory.db`（SQLite，由 Node 内置的 `node:sqlite` 驱动，**不需要编译原生模块**）：
 
 - **按「人」记，不按会话**：同一个 QQ 号在不同群、私聊里的对话归到同一份记忆（游戏内绑过 QQ 的玩家也共用这一份）；没绑 QQ 的游戏玩家用玩家名。
-- **只记触发过 AI 回复的消息**：群里没人叫它时的闲聊不会入库；每人最多留 5~20 条（config.json 的 `memory.maxUserMessages`），超了直接丢最老的。
+- **只记触发过 AI 回复的消息**：群里没人叫它时的闲聊不会入库；每人最多留 5~100 条（config.json 的 `memory.maxUserMessages`，默认 40），超了直接丢最老的。
 - 每条记忆带**来源标注**（`[群号]` / `[私聊]` / `[游戏]`），AI 读记忆时仍知道那句话是在哪个群说的。
 - 全文搜索用 **FTS5 + trigram 分词**；中文查询需 **≥ 3 个字符**，更短的自动回退 `LIKE`。
 - 首次启动若发现旧的 `data/memory.json`，会**一次性导入并保留原文件**作为回滚点；旧的按会话数据自动迁移到按人（原群号记入来源）。
