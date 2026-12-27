@@ -1,0 +1,22 @@
+上传位置（按目录对应放置即可）：
+
+【登录服 /login】
+1. login/plugins/LoginLobby-1.0.6.jar  →  /login/plugins/LoginLobby-1.0.6.jar
+   并删除旧的 /login/plugins/LoginLobby-1.0.5.jar
+2. login/ops.json                      →  /login/ops.json（覆盖，zwzzxy 4 级，与主服同步）
+3. login/plugins/voicechat-bukkit-2.6.26.jar → /login/plugins/
+4. login/plugins/voicechat/voicechat-server.properties → /login/plugins/voicechat/
+
+【主服 /】
+5. main/plugins/voicechat-bukkit-2.6.26.jar → /plugins/
+6. main/plugins/voicechat/voicechat-server.properties → /plugins/voicechat/
+
+【Velocity /velocity】
+7. velocity/plugins/voicechat-velocity-2.6.26.jar → /velocity/plugins/
+8. velocity/plugins/voicechat/voicechat-proxy.properties → /velocity/plugins/voicechat/
+
+全部放好后重启整个实例（Velocity 也要重启才会加载代理端 SVC）。
+
+说明：
+- SVC 语音走 UDP，对外只占 43733（与 PortMux 的 TCP 43733 不冲突）；主服用内部 UDP 24454、登录服 24455，由 Velocity 代理自动转发。
+- 玩家需要装 Simple Voice Chat 客户端 mod 2.6.26（与服务器插件同版本）。
