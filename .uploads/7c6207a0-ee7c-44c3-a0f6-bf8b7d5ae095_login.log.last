@@ -1,0 +1,138 @@
+Starting org.bukkit.craftbukkit.Main
+12月 21, 2026 11:50:27 上午 org.jline.terminal.impl.ffm.CLibrary <clinit>
+警告: Unable to find openpty native method in static libraries and unable to load the util library.
+	- java.lang.UnsatisfiedLinkError: no util in java.library.path: /usr/java/packages/lib:/usr/lib64:/lib64:/lib:/usr/lib
+2026-12-21T03:50:27.907435965Z ServerMain WARN Advanced terminal features are not available in this environment
+[11:50:28 INFO]: [bootstrap] Running Java 25 (OpenJDK 64-Bit Server VM 25.0.2+10-LTS; Azul Systems, Inc. Zulu25.32+21-CA) on Linux 6.12.111+deb13-amd64 (amd64)
+[11:50:28 INFO]: [bootstrap] Loading Paper 1.21.11-132-ver/1.21.11@c5eb079 (2026-05-11T11:43:09Z) for Minecraft 1.21.11
+[11:50:28 INFO]: [PluginInitializerManager] Initializing plugins...
+[11:50:28 INFO]: [PluginRemapper] Remapping plugin 'plugins/LoginLobby-1.0.3.jar'...
+[11:50:29 INFO]: [PluginRemapper] Done remapping plugin 'plugins/LoginLobby-1.0.3.jar' in 719ms.
+[11:50:29 INFO]: [PluginInitializerManager] Initialized 2 plugins
+[11:50:29 INFO]: [PluginInitializerManager] Bukkit plugins (2):
+ - LoginLobby (1.0.3), PluxLogin (2.1.0)
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.joml.MemUtil$MemUtilUnsafe (file:/home/container/login/libraries/org/joml/joml/1.10.8/joml-1.10.8.jar)
+WARNING: Please consider reporting this to the maintainers of class org.joml.MemUtil$MemUtilUnsafe
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+[11:50:34 INFO]: Environment: Environment[sessionHost=https://sessionserver.mojang.com, servicesHost=https://api.minecraftservices.com, profilesHost=https://api.mojang.com, name=PROD]
+[11:50:35 INFO]: Loaded 1470 recipes
+[11:50:35 INFO]: Loaded 1584 advancements
+[11:50:35 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Initialising converters for DataConverter...
+[11:50:36 INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Finished initialising converters for DataConverter in 378.0ms
+[11:50:36 INFO]: Starting minecraft server version 1.21.11
+[11:50:36 WARN]: ****************************
+[11:50:36 WARN]: YOU ARE RUNNING THIS SERVER AS AN ADMINISTRATIVE OR ROOT USER. THIS IS NOT ADVISED.
+[11:50:36 WARN]: YOU ARE OPENING YOURSELF UP TO POTENTIAL RISKS WHEN DOING THIS.
+[11:50:36 WARN]: FOR MORE INFORMATION, SEE https://madelinemiller.dev/blog/root-minecraft-server/
+[11:50:36 WARN]: ****************************
+[11:50:36 INFO]: Loading properties
+[11:50:36 INFO]: This server is running Paper version 1.21.11-132-ver/1.21.11@c5eb079 (2026-05-11T11:43:09Z) (Implementing API version 1.21.11-R0.1-SNAPSHOT)
+[11:50:36 INFO]: [spark] This server bundles the spark profiler. For more information please visit https://docs.papermc.io/paper/profiling
+[11:50:36 INFO]: Server Ping Player Sample Count: 12
+[11:50:36 INFO]: Using 4 threads for Netty based IO
+[11:50:37 INFO]: [MoonriseCommon] Paper is using 1 worker threads, 1 I/O threads
+[11:50:37 INFO]: Default game type: SPECTATOR
+[11:50:37 INFO]: Generating keypair
+[11:50:37 INFO]: Starting Minecraft server on 127.0.0.1:25569
+[11:50:37 INFO]: Paper: Using libdeflate (Linux x86_64) compression from Velocity.
+[11:50:37 INFO]: Paper: Using OpenSSL 1.1.x (Linux x86_64) cipher from Velocity.
+[11:50:37 INFO]: [PluxLogin] Loading server plugin PluxLogin v2.1.0
+[11:50:37 INFO]: [LoginLobby] Loading server plugin LoginLobby v1.0.3
+[11:50:37 INFO]: Server permissions file permissions.yml is empty, ignoring it
+[11:50:37 WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
+[11:50:37 WARN]: The server will make no attempt to authenticate usernames. Beware.
+[11:50:37 WARN]: Whilst this makes it possible to use Velocity, unless access to your server is properly restricted, it also opens up the ability for hackers to connect with any username they choose.
+[11:50:37 WARN]: Please see https://docs.papermc.io/velocity/security for further information.
+[11:50:37 WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+[11:50:37 INFO]: Preparing level "world"
+[11:50:37 INFO]: Loading 0 persistent chunks for world 'minecraft:overworld'...
+[11:50:37 INFO]: Preparing spawn area: 100%
+[11:50:37 INFO]: Prepared spawn area in 1 ms
+[11:50:37 INFO]: Loading 0 persistent chunks for world 'minecraft:the_nether'...
+[11:50:37 INFO]: Preparing spawn area: 100%
+[11:50:37 INFO]: Prepared spawn area in 1 ms
+[11:50:37 INFO]: Loading 0 persistent chunks for world 'minecraft:the_end'...
+[11:50:37 INFO]: Prepared spawn area in 0 ms
+[11:50:37 INFO]: Done preparing level "world" (0.351s)
+[11:50:37 INFO]: [PluxLogin] Enabling PluxLogin v2.1.0
+[11:50:38 INFO]: [PluxLogin] 版本检测完成 -> MC: 1.21.11 (v1.21.11), NMS: relocatable(无版本包名)
+[11:50:38 INFO]: [PluxLogin] [PluxLogin] 检测到 1.8+ 服务端 (MC 1.21.11，NMS relocatable)，使用现代 API 适配器
+[11:50:38 INFO]: [PluxLogin] SQLite 与密钥的迁移前备份已保存到 plugins/PluxLogin/backups/migration-20261221-115038-119
+[11:50:38 INFO]: [com.zaxxer.hikari.HikariDataSource] PluxLogin-SQLite - Starting...
+[11:50:38 INFO]: [com.zaxxer.hikari.HikariDataSource] PluxLogin-SQLite - Start completed.
+[11:50:38 INFO]: [PluxLogin] 数据库结构及字段加密迁移完成：玩家=43，本次密文变化=0，邮箱冲突=0，QQ冲突=0
+[11:50:38 INFO]: [PluxLogin] REST API 已监听 127.0.0.1:8701（/api/v1，CORS 关闭）
+[11:50:38 INFO]: [PluxLogin] ============================================================
+[11:50:38 INFO]: [PluxLogin]   PluxLogin v2.1.0 | 安全认证服务已就绪
+[11:50:38 INFO]: [PluxLogin]   服务端: 1.21.11-132-c5eb079 (MC: 1.21.11)
+[11:50:38 INFO]: [PluxLogin]   Java: 25.0.2 | 调度: Bukkit
+[11:50:38 INFO]: [PluxLogin]   数据库: SQLite | 字段加密: AES-256-GCM | 密钥ID: 624af89485d60906e9dc2472a3b9397c
+[11:50:38 INFO]: [PluxLogin]   异步: DB=2, Password=2, HTTP=2 | 队列容量=256
+[11:50:38 INFO]: [PluxLogin]   GUI=启用 | REST API=启用 | 本地控制台=停用
+[11:50:38 INFO]: [PluxLogin]   请将 security/keys.yml 与数据库一起离线备份；勿将密钥提交到版本库。
+[11:50:38 INFO]: [PluxLogin] ============================================================
+[11:50:38 INFO]: [LoginLobby] Enabling LoginLobby v1.0.3
+[11:50:39 INFO]: [spark] Starting background profiler...
+[11:50:39 INFO]: Running delayed init tasks
+[11:50:39 INFO]: Done (11.990s)! For help, type "help"
+[11:50:40 WARN]: *** You are running an outdated version of Minecraft, which is 6 release(s) and 1 build(s) behind!
+[11:50:40 WARN]: *** Please update to the latest stable version on https://papermc.io/downloads/paper ***
+[12:01:31 INFO]: UUID of player Tinder_MB is 91a146a6-20f2-3f54-b8af-16aa0888afe9
+[12:01:33 INFO]: [93mTinder_MB joined the game[0m
+[12:01:33 INFO]: Tinder_MB[/111.50.85.68:46192] logged in with entity id 1 at ([world]0.5, 101.0, 0.5)
+[12:04:26 INFO]: Tinder_MB issued server command: /l woailili1314
+[12:04:28 INFO]: [LoginLobby] 送 Tinder_MB 去主服
+[12:04:28 INFO]: Tinder_MB lost connection: Disconnected
+[12:04:28 INFO]: [93mTinder_MB left the game[0m
+[12:04:29 INFO]: UUID of player zwzzxy is f7553dd3-5693-3952-bfc5-6fa8963cd318
+[12:04:30 INFO]: [93mzwzzxy joined the game[0m
+[12:04:30 INFO]: zwzzxy[/202.100.103.27:34356] logged in with entity id 2 at ([world]0.5, 101.0, 0.5)
+[12:04:40 INFO]: zwzzxy issued server command: /l mn091203
+[12:06:22 INFO]: zwzzxy lost connection: Disconnected
+[12:06:22 INFO]: [93mzwzzxy left the game[0m
+[12:12:01 INFO]: UUID of player zwzzxy is f7553dd3-5693-3952-bfc5-6fa8963cd318
+[12:12:02 INFO]: [93mzwzzxy joined the game[0m
+[12:12:02 INFO]: zwzzxy[/202.100.103.27:57658] logged in with entity id 3 at ([world]0.5, 101.0, 0.5)
+[12:13:11 INFO]: [LoginLobby] 送 zwzzxy 去主服
+[12:13:11 INFO]: zwzzxy lost connection: Disconnected
+[12:13:11 INFO]: [93mzwzzxy left the game[0m
+[18:42:56 INFO]: Stopping server
+[18:42:56 INFO]: [LoginLobby] Disabling LoginLobby v1.0.3
+[18:42:56 INFO]: [PluxLogin] Disabling PluxLogin v2.1.0
+[18:42:56 INFO]: [com.zaxxer.hikari.HikariDataSource] PluxLogin-SQLite - Shutdown initiated...
+[18:42:56 INFO]: [com.zaxxer.hikari.HikariDataSource] PluxLogin-SQLite - Shutdown completed.
+[18:42:56 INFO]: [PluxLogin] 数据库连接池已关闭
+[18:42:56 INFO]: [PluxLogin] §6PluxLogin §7| §e认证服务已安全停止，后台资源已释放。
+[18:42:56 INFO]: Saving players
+[18:42:56 INFO]: Saving worlds
+[18:42:56 INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:overworld
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world'
+[18:42:56 INFO]: [ChunkHolderManager] Halted chunk system for world 'world'
+[18:42:56 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world'
+[18:42:56 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world' in 0.00s
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world'
+[18:42:56 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world'
+[18:42:56 INFO]: Saving chunks for level 'ServerLevel[world_nether]'/minecraft:the_nether
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world_nether'
+[18:42:56 INFO]: [ChunkHolderManager] Halted chunk system for world 'world_nether'
+[18:42:56 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world_nether'
+[18:42:56 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world_nether' in 0.00s
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world_nether'
+[18:42:56 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world_nether'
+[18:42:56 INFO]: Saving chunks for level 'ServerLevel[world_the_end]'/minecraft:the_end
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world_the_end'
+[18:42:56 INFO]: [ChunkHolderManager] Halted chunk system for world 'world_the_end'
+[18:42:56 INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world_the_end'
+[18:42:56 INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world_the_end' in 0.00s
+[18:42:56 INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world_the_end'
+[18:42:56 INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world_the_end'
+[18:42:56 INFO]: ThreadedAnvilChunkStorage (world): All chunks are saved
+[18:42:56 INFO]: ThreadedAnvilChunkStorage (DIM-1): All chunks are saved
+[18:42:56 INFO]: ThreadedAnvilChunkStorage (DIM1): All chunks are saved
+[18:42:56 INFO]: ThreadedAnvilChunkStorage: All dimensions are saved
+[18:42:56 INFO]: Waiting for all RegionFile I/O tasks to complete...
+[18:42:56 INFO]: All RegionFile I/O tasks to complete
+[18:42:56 INFO]: [MoonriseCommon] Awaiting termination of worker pool for up to 60s...
+[18:42:56 INFO]: [MoonriseCommon] Awaiting termination of I/O pool for up to 60s...
+[2026-12-21 18:42:57] 登录服已退出（code=143），5 秒后自动重启

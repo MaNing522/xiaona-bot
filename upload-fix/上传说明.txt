@@ -1,0 +1,7 @@
+1) 登录服 /login/plugins/
+   - 上传 LoginLobby-1.0.7.jar，并删除旧的 LoginLobby-1.0.6.jar
+2) 主服 /plugins/
+   - 上传 XiaonaRestart-1.0.2.jar，并删除旧的 XiaonaRestart-1.0.1.jar
+3) 在简幻欢面板点“启动”把实例拉起来（当前实例是停止状态）
+4) 之后重启主服统一用 /xnrestart main 或 /restart（1.0.2 已把 /restart 改成只重启主服）；
+   要整实例重启就用面板的停止/启动，不要在主服里敲原版 /restart。
