@@ -22,7 +22,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameMode;
 import org.bukkit.GameRule;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
@@ -47,7 +46,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 /**
  * 登录服：
- * - 玩家固定生存模式站在 0,0 虚空平台，反复拉回出生点
+ * - 玩家冒险模式站在 0,0 虚空平台，不强制传送
  * - 每个玩家互相隐藏，看不到彼此
  * - 快捷栏第 3 格下界之星：右键或背包点击进入主服
  */
@@ -110,22 +109,16 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     }
 
     private void enterLimbo(Player p) {
-        if (p.getGameMode() != GameMode.SURVIVAL) p.setGameMode(GameMode.SURVIVAL);
+        if (p.getGameMode() != GameMode.ADVENTURE) p.setGameMode(GameMode.ADVENTURE);
         p.setAllowFlight(false);
         p.setFlying(false);
-        p.setInvulnerable(true);
         p.setCollidable(false);
         p.setFallDistance(0);
         p.setFireTicks(0);
         p.setFoodLevel(20);
         p.setSaturation(20);
-        p.teleport(spawn());
         giveItems(p);
         isolate(p);
-    }
-
-    private Location spawn() {
-        return new Location(world, 0.5, 101.0, 0.5, 0f, 0f);
     }
 
     private void isolate(Player p) {
@@ -161,7 +154,7 @@ public final class LoginLobby extends JavaPlugin implements Listener {
 
     private void tick() {
         for (Player p : world.getPlayers()) {
-            keepStill(p);
+            keepSafe(p);
             if (!isLoggedIn(p)) {
                 ready.remove(p.getUniqueId());
                 continue;
@@ -176,15 +169,10 @@ public final class LoginLobby extends JavaPlugin implements Listener {
         }
     }
 
-    private void keepStill(Player p) {
+    private void keepSafe(Player p) {
         if (!p.getWorld().equals(world)) return;
         p.setFallDistance(0f);
         p.setFireTicks(0);
-        if (p.getLocation().distanceSquared(spawn()) > 0.25
-                || p.getLocation().getBlockY() < 100
-                || p.getLocation().getBlockY() > 110) {
-            p.teleport(spawn());
-        }
     }
 
     private boolean isLoggedIn(Player p) {
