@@ -22,6 +22,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Difficulty;
 import org.bukkit.GameMode;
 import org.bukkit.GameRule;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
@@ -83,11 +84,25 @@ public final class LoginLobby extends JavaPlugin implements Listener {
     }
 
     private void buildPlatform() {
-        for (int x = -2; x <= 2; x++) {
-            for (int z = -2; z <= 2; z++) {
-                world.getBlockAt(x, 100, z).setType(Material.BARRIER, false);
+        // 不再强制传送后，玩家可以在大厅里自由走动，平台要够大、边缘要有隐形墙，
+        // 否则走出 5×5 小平台就会掉进虚空。
+        for (int x = -16; x <= 16; x++) {
+            for (int z = -16; z <= 16; z++) {
+                world.getBlockAt(x, 100, z).setType(Material.BEDROCK, false);
             }
         }
+        for (int y = 101; y <= 104; y++) {
+            for (int i = -17; i <= 17; i++) {
+                world.getBlockAt(i, y, -17).setType(Material.BARRIER, false);
+                world.getBlockAt(i, y, 17).setType(Material.BARRIER, false);
+                world.getBlockAt(-17, y, i).setType(Material.BARRIER, false);
+                world.getBlockAt(17, y, i).setType(Material.BARRIER, false);
+            }
+        }
+    }
+
+    private Location spawn() {
+        return new Location(world, 0.5, 101.0, 0.5, 0f, 0f);
     }
 
     @EventHandler
@@ -171,8 +186,13 @@ public final class LoginLobby extends JavaPlugin implements Listener {
 
     private void keepSafe(Player p) {
         if (!p.getWorld().equals(world)) return;
-        p.setFallDistance(0f);
         p.setFireTicks(0);
+        // 只在真的掉到平台下方时才拉回出生点；平时不干预玩家走动。
+        // 不能每拍都把 fallDistance 清零，否则下落中会被 Paper 判成“悬空过久”踢出。
+        if (p.getLocation().getY() < 99) {
+            p.setFallDistance(0f);
+            p.teleport(spawn());
+        }
     }
 
     private boolean isLoggedIn(Player p) {
