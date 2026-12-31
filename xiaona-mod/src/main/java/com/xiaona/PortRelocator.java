@@ -1,6 +1,5 @@
 package com.xiaona;
 
-import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 
 /**
@@ -42,9 +41,7 @@ public final class PortRelocator {
     public static int findFreePort(int base) {
         int start = Math.max(1024, Math.min(base, 65000));
         for (int p = start; p < start + 20 && p <= 65535; p++) {
-            try (ServerSocket s = new ServerSocket()) {
-                s.setReuseAddress(true);
-                s.bind(new InetSocketAddress(p), 1);
+            try (ServerSocket s = PortMux.bindListen(p, 1)) {
                 return p;
             } catch (Exception ignored) {
                 // 换下一个

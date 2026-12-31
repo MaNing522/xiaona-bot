@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTarget, formatStatus, formatHud } from '../src/mcbot.js';
+import { parseTarget, formatHostPort, formatStatus, formatHud } from '../src/mcbot.js';
 
 describe('mcbot 进服地址解析', () => {
   it('默认端口 25565', () => {
@@ -17,6 +17,14 @@ describe('mcbot 进服地址解析', () => {
   it('空地址与非法端口报错', () => {
     expect(() => parseTarget('')).toThrow(/地址/);
     expect(() => parseTarget('a.com:70000')).toThrow(/端口/);
+  });
+
+  it('IPv6：[::1]:端口 / 裸 IPv6 / 默认端口', () => {
+    expect(parseTarget('[2001:db8::1]:25566')).toEqual({ host: '2001:db8::1', port: 25566 });
+    expect(parseTarget('[2001:db8::1]')).toEqual({ host: '2001:db8::1', port: 25565 });
+    expect(parseTarget('2001:db8::1', 12345)).toEqual({ host: '2001:db8::1', port: 12345 });
+    expect(formatHostPort('2001:db8::1', 25565)).toBe('[2001:db8::1]:25565');
+    expect(formatHostPort('1.2.3.4', 25565)).toBe('1.2.3.4:25565');
   });
 });
 

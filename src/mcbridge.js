@@ -12,6 +12,7 @@
 //   注意：GET 的 body 必须是空串，不能传 null（否则签名会算成 "null"）
 // ============================================================
 import crypto from 'crypto';
+import net from 'node:net';
 import fs from 'fs';
 import { logger } from './logger.js';
 import { config } from './config.js';
@@ -112,9 +113,34 @@ function bridgePortOf(b) {
     return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 25565;
 }
 
+/** URL 里的 IPv6 字面量必须带方括号：2001:db8::1 → [2001:db8::1] */
+function bracketHostIfIPv6(host) {
+    const h = String(host || '').trim();
+    if (!h) return '';
+    if (h.startsWith('[')) return h;
+    return (h.match(/:/g) || []).length >= 2 ? `[${h}]` : h;
+}
+
+/** 把没加方括号的 IPv6 地址纠正掉（http://2001:db8::1 → http://[2001:db8::1]） */
+function normalizeBaseUrl(raw) {
+    const s = String(raw || '').trim().replace(/\/+$/, '');
+    if (!s) return '';
+    const m = s.match(/^(https?:\/\/)([^/?#]+)(.*)$/i);
+    if (!m) return s;
+    let auth = m[2];
+    if (!auth.startsWith('[') && (auth.match(/:/g) || []).length >= 2) {
+        // 先看是不是「裸 IPv6:端口」（最后一段是端口、前半段本身是合法 IPv6）
+        const pm = auth.match(/^(.*):(\d{1,5})$/);
+        if (pm && net.isIPv6(pm[1])) auth = `[${pm[1]}]:${pm[2]}`;
+        else if (net.isIPv6(auth)) auth = `[${auth}]`;
+        else auth = `[${auth}]`;
+    }
+    return m[1] + auth + m[3];
+}
+
 /**
  * 按 config.json 的 bridge 段 + .env 算出"连哪个地址 / 什么模式"。
- * 纯函数便于单测。
+ * 纯函数便于单测。兼容 IPv6：lanHost / publicUrl / MC_BRIDGE_URL 都接受 IPv6 地址。
  * @returns {{mode:string, base:string}}
  */
 export function bridgeTargetOf(b = null, envUrl = '') {
@@ -124,12 +150,21 @@ export function bridgeTargetOf(b = null, envUrl = '') {
     if (mode === 'off') return { mode, base: '' };
     if (mode === 'loopback') return { mode, base: `http://127.0.0.1:${bridgePortOf(sec)}` };
     if (mode === 'lan') {
-        const host = String(sec.lanHost || '').trim()
+        let host = String(sec.lanHost || '').trim()
             .replace(/^https?:\/\//i, '').split(/[/?#]/)[0].trim();
-        return { mode, base: host ? `http://${host}:${bridgePortOf(sec)}` : '' };
+        let port = bridgePortOf(sec);
+        // 允许直接粘贴 [IPv6] 或 [IPv6]:端口
+        const m = host.match(/^(\[[^\]]+\])(?::(\d+))?$/);
+        if (m) {
+            host = m[1];
+            if (m[2]) port = Number(m[2]);
+        } else {
+            host = bracketHostIfIPv6(host);
+        }
+        return { mode, base: host ? `http://${host}:${port}` : '' };
     }
-    if (mode === 'public') return { mode, base: String(sec.publicUrl || '').trim().replace(/\/+$/, '') };
-    return { mode: '', base: String(envUrl || '').trim().replace(/\/+$/, '') };
+    if (mode === 'public') return { mode, base: normalizeBaseUrl(sec.publicUrl) };
+    return { mode: '', base: normalizeBaseUrl(envUrl) };
 }
 
 function readConfig() {

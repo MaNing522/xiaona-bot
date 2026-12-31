@@ -3825,8 +3825,15 @@ function joinServer (address, portArg, versionArg) {
   let host = String(address || '').trim()
   if (!host) throw new Error('用法 join <host> [port] [version]')
   let port = Number(portArg) || 0
-  const m = host.match(/^([^\s:]+):(\d+)$/)
-  if (m) { host = m[1]; port = Number(m[2]) }
+  // [IPv6] / [IPv6]:端口 两种写法都收；裸 IPv6 原样当主机名
+  let m = host.match(/^\[([^\]]+)\](?::(\d+))?$/)
+  if (m) {
+    host = m[1]
+    if (m[2]) port = Number(m[2])
+  } else {
+    m = host.match(/^([^\s:]+):(\d+)$/)
+    if (m) { host = m[1]; port = Number(m[2]) }
+  }
   if (!port) port = 25565
   if (!(port >= 1 && port <= 65535)) throw new Error(`端口不合法：${port}`)
   // 已经连着的就是同一个服：直接返回，别把现有连接打掉（AI 老是重复 join）
@@ -3862,7 +3869,8 @@ function joinServer (address, portArg, versionArg) {
     try { old.quit('switch') } catch {}
   }
   saveMode('stopped')
-  log(`join ${CFG.host}:${CFG.port} (${CFG.version}) as ${CFG.username}`)
+  const shownHost = CFG.host.includes(':') ? `[${CFG.host}]` : CFG.host
+  log(`join ${shownHost}:${CFG.port} (${CFG.version}) as ${CFG.username}`)
   setTimeout(createBot, 300)
   return { host: CFG.host, port: CFG.port, version: CFG.version }
 }

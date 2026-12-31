@@ -3536,11 +3536,27 @@ async function route(req, res, url) {
   return sendJSON(res, 404, { error: 'api not found' });
 }
 
+/** 去掉 IPv6 字面量外层的方括号（WEBUI_HOST=[::] → ::） */
+function bareHostOf(h) {
+  return String(h || '').trim().replace(/^\[(.*)\]$/, '$1');
+}
+/** 通配监听地址：IPv4 的 0.0.0.0 或 IPv6 的 :: */
+function isWildcardHost(h) {
+  const b = bareHostOf(h);
+  return b === '0.0.0.0' || b === '::' || b === '0:0:0:0:0:0:0:0';
+}
+/** 拼进 URL 的主机名：IPv6 必须带方括号 */
+function hostForUrl(h) {
+  const b = bareHostOf(h);
+  if (!b) return 'localhost';
+  return b.includes(':') ? `[${b}]` : b;
+}
+
 /** HTTP → HTTPS 跳转（默认 80 端口；WEBUI_HTTP_PORT=0 关闭） */
 function startHttpRedirect(host, port, httpsPort) {
+  const fallback = isWildcardHost(host) ? 'localhost' : hostForUrl(host);
   const srv = http.createServer((req, res) => {
-    const h = String(req.headers.host || '').replace(/:\d+$/, '')
-      || (host === '0.0.0.0' ? 'localhost' : host);
+    const h = String(req.headers.host || '').replace(/:\d+$/, '') || fallback;
     const target = `https://${h}${httpsPort === 443 ? '' : ':' + httpsPort}${req.url || '/'}`;
     res.writeHead(308, { Location: target, 'Cache-Control': 'no-store' });
     res.end();
@@ -3555,7 +3571,7 @@ export async function startWebUI() {
     throw new Error('WebUI 未启动：请在 .env 里设置 WEBUI_PASSWORD（面板密码，不允许为空）。'
       + '可参考 .env.example。');
   }
-  const host = process.env.WEBUI_HOST || '127.0.0.1';
+  const host = bareHostOf(process.env.WEBUI_HOST || '127.0.0.1');
   const httpsOn = useHttps();
   const port = Number(process.env.WEBUI_PORT) || (httpsOn ? 443 : 80);
   const scheme = httpsOn ? 'https' : 'http';
@@ -3646,18 +3662,24 @@ export async function startWebUI() {
     }
   }
 
-  // 公开到局域网时，把能找到的本机地址都列出来，省得去查 IP
-  const lan = Object.values(os.networkInterfaces()).flat()
-    .filter((n) => n && n.family === 'IPv4' && !n.internal)
-    .map((n) => `${scheme}://${n.address}:${webuiPort}`);
-  const shown = host === '0.0.0.0' && lan.length ? lan.join('  ') : `${scheme}://${host}:${webuiPort}`;
+  // 公开到局域网时，把能找到的本机地址都列出来（含 IPv6），省得去查 IP
+  const ifaces = Object.values(os.networkInterfaces()).flat().filter((n) => n && !n.internal && n.address);
+  const lan = ifaces
+    .filter((n) => n.family === 'IPv4' || n.family === 4)
+    .map((n) => `${scheme}://${n.address}:${webuiPort}`)
+    .concat(ifaces
+      .filter((n) => (n.family === 'IPv6' || n.family === 6) && !/^fe80:/i.test(n.address))
+      .map((n) => `${scheme}://[${n.address.split('%')[0]}]:${webuiPort}`));
+  const shown = isWildcardHost(host) && lan.length
+    ? lan.join('  ')
+    : `${scheme}://${isWildcardHost(host) ? 'localhost' : hostForUrl(host)}:${webuiPort}`;
   logger.info(`${httpsOn ? '🔒' : '🌐'} WebUI(${httpsOn ? 'HTTPS' : 'HTTP'}): ${shown}  [需 QQ 号登录，所有者：${perm.getOwner() || '未配置'}]`);
   if (httpsOn) {
     logger.info(`   证书：${CERT_FILE}（由本地根 CA 签发；已自动装入当前用户受信任根证书，Firefox 需手动导入 data/tls/ca.crt）`);
   } else {
     logger.info('   面板当前为 HTTP 明文；要启用 HTTPS 只需在 .env 设 WEBUI_HTTPS=true（证书代码已保留）。');
   }
-  if (host === '0.0.0.0') logger.info('   面板已公开到局域网，请确保密码足够强，并在系统防火墙里放行端口。');
+  if (isWildcardHost(host)) logger.info('   面板已公开到局域网，请确保密码足够强，并在系统防火墙里放行端口（含 IPv6）。');
 
   // 仅 HTTPS 模式提供「HTTP → HTTPS 跳转」；设 WEBUI_HTTP_PORT=0 可关闭
   const redirectPort = httpsOn

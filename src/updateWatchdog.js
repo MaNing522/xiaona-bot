@@ -21,8 +21,9 @@ const [oldHead, newHead, pm2Name = 'xiaona-bot'] = process.argv.slice(2);
 const NOTICE = path.join(ROOT, 'data', 'restart-notice.json');
 const LOG = path.join(ROOT, 'logs', 'update-watchdog.log');
 const httpsOn = String(process.env.WEBUI_HTTPS || '').toLowerCase() === 'true';
-const rawHost = process.env.WEBUI_HOST || '127.0.0.1';
-const host = rawHost === '0.0.0.0' ? '127.0.0.1' : rawHost;
+const rawHost = String(process.env.WEBUI_HOST || '127.0.0.1').trim().replace(/^\[(.*)\]$/, '$1');
+const host = rawHost === '0.0.0.0' ? '127.0.0.1'
+  : (rawHost === '::' || rawHost === '0:0:0:0:0:0:0:0') ? '::1' : rawHost;
 const port = Number(process.env.WEBUI_PORT) || (httpsOn ? 443 : 80);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

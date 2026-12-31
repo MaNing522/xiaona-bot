@@ -295,10 +295,8 @@ public class XiaonaMod implements ModInitializer {
         if (config.http.sharePort <= 0) return;
 
         try {
-            java.net.ServerSocket s = new java.net.ServerSocket();
-            s.setReuseAddress(true);
-            s.bind(new java.net.InetSocketAddress(config.http.sharePort), 64);
-            reservedShare = s;
+            // 与 PortMux 一致：优先 IPv6 双栈监听，外网 IPv4 / IPv6 都能连
+            reservedShare = PortMux.bindListen(config.http.sharePort, 64);
         } catch (Exception e) {
             BotState.error("❌ 对外端口 " + config.http.sharePort + " 无法占用（" + e.getMessage()
                     + "），本次不启用端口复用；MC 保持原端口不受影响。");

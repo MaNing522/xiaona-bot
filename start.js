@@ -357,7 +357,7 @@ function portIsOpen(port, timeoutMs = 1200) {
 function asrLocalPort() {
   try {
     const u = new URL(ASR_URL);
-    if (!['127.0.0.1', 'localhost'].includes(u.hostname)) return 0;
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]', '0:0:0:0:0:0:0:1'].includes(u.hostname)) return 0;
     return Number(u.port || (u.protocol === 'https:' ? 443 : 80));
   } catch {
     return 0;

@@ -62,16 +62,31 @@ public class PortMux {
         this.prebound = prebound;
     }
 
+    /**
+     * 绑定对外监听端口。优先用 IPv6 双栈（::，Linux 默认同时接受 IPv4），
+     * 这样外网既能用 IPv4 也能用 IPv6 连进来；系统不支持 IPv6 时退回 IPv4 通配。
+     */
+    public static ServerSocket bindListen(int port, int backlog) throws IOException {
+        try {
+            ServerSocket s = new ServerSocket();
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress(java.net.InetAddress.getByName("::"), port), backlog);
+            return s;
+        } catch (Exception v6) {
+            ServerSocket s = new ServerSocket();
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress(port), backlog);
+            return s;
+        }
+    }
+
     /** 启动复用监听；失败（端口被占用等）返回 false 且不影响 MC 原有端口 */
     public boolean start() {
         if (prebound != null) {
             this.serverSocket = prebound;
         } else {
             try {
-                ServerSocket s = new ServerSocket();
-                s.setReuseAddress(true);
-                s.bind(new InetSocketAddress(listenPort), 64);
-                this.serverSocket = s;
+                this.serverSocket = bindListen(listenPort, 64);
             } catch (IOException e) {
                 BotState.error("❌ 端口复用监听失败(" + listenPort + ")： " + e.getMessage()
                         + "（该端口可能已被 MC 服务器或其他程序占用，复用已禁用）");
@@ -207,7 +222,21 @@ public class PortMux {
         try {
             java.net.SocketAddress a = s.getRemoteSocketAddress();
             if (a instanceof InetSocketAddress isa && isa.getAddress() != null) {
-                return isa.getAddress().getHostAddress();
+                java.net.InetAddress addr = isa.getAddress();
+                byte[] b = addr.getAddress();
+                // 双栈监听（::）下 IPv4 客户端会显示成 IPv4 映射地址 0:0:0:0:0:ffff:a.b.c.d，
+                // 还原成普通 IPv4，避免 PROXY 头退回 UNKNOWN、IP 记录/封禁对不上
+                if (b.length == 16) {
+                    boolean mapped = true;
+                    for (int i = 0; i < 10; i++) {
+                        if (b[i] != 0) { mapped = false; break; }
+                    }
+                    if (mapped && (b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff) {
+                        return (b[12] & 0xff) + "." + (b[13] & 0xff) + "."
+                                + (b[14] & 0xff) + "." + (b[15] & 0xff);
+                    }
+                }
+                return addr.getHostAddress();
             }
         } catch (Exception ignored) {
         }

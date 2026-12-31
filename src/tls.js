@@ -42,15 +42,24 @@ function findOpenssl() {
   return '';
 }
 
-/** 本机非回环 IPv4：写进 SAN，手机/别的电脑用局域网地址访问时证书名字才对得上 */
-function lanIPv4() {
-  return Object.values(os.networkInterfaces()).flat()
-    .filter((n) => n && n.family === 'IPv4' && !n.internal)
-    .map((n) => n.address);
+/** 本机非回环 IPv4 / IPv6：写进 SAN，手机/别的电脑用局域网地址（含 IPv6）访问时证书名字才对得上 */
+function lanIPs() {
+  const out = new Set();
+  for (const n of Object.values(os.networkInterfaces()).flat()) {
+    if (!n || n.internal || !n.address) continue;
+    const v6 = n.family === 'IPv6' || n.family === 6;
+    if (v6) {
+      const a = n.address.split('%')[0];
+      if (!/^fe80:/i.test(a)) out.add(a);
+    } else if (n.family === 'IPv4' || n.family === 4) {
+      out.add(n.address);
+    }
+  }
+  return [...out];
 }
 
 function sanList() {
-  return ['DNS:localhost', ...['127.0.0.1', '::1', ...lanIPv4()].map((ip) => `IP:${ip}`)].join(',');
+  return ['DNS:localhost', ...[...new Set(['127.0.0.1', '::1', ...lanIPs()])].map((ip) => `IP:${ip}`)].join(',');
 }
 
 function run(openssl, args) {

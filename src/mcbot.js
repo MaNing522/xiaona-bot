@@ -24,16 +24,31 @@ let child = null;
 let starting = null;
 
 // ---------- 纯函数（方便单测） ----------
-/** "host:port" / "host" + port → { host, port } */
+/** 纯 IPv6 地址在 host:port 写法里要加方括号，避免端口和地址里的冒号混淆 */
+export function formatHostPort(host, port) {
+  const h = String(host || '').trim().replace(/^\[(.*)\]$/, '$1');
+  const hp = h.includes(':') && !h.startsWith('[') ? `[${h}]` : h;
+  return port ? `${hp}:${port}` : hp;
+}
+
+/** "host:port" / "[IPv6]:port" / "host" + port → { host, port } */
 export function parseTarget(address, port) {
   let host = String(address || '').trim();
   if (!host) throw new Error('服务器地址不能为空');
   host = host.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
   let p = Number(port) || 0;
-  const m = host.match(/^([^\s:]+):(\d+)$/);
+  // [IPv6] 或 [IPv6]:端口
+  let m = host.match(/^\[([^\]]+)\](?::(\d+))?$/);
   if (m) {
     host = m[1];
-    p = Number(m[2]);
+    if (m[2]) p = Number(m[2]);
+  } else {
+    // 只有单个冒号才当作 host:port；多个冒号的是裸 IPv6（端口走第二个参数）
+    m = host.match(/^([^\s:]+):(\d+)$/);
+    if (m) {
+      host = m[1];
+      p = Number(m[2]);
+    }
   }
   if (!p) p = 25565;
   if (!(p >= 1 && p <= 65535)) throw new Error(`端口不合法：${p}`);
@@ -44,7 +59,7 @@ export function parseTarget(address, port) {
 export function formatStatus(st) {
   if (!st) return 'MC 客户端还没启动；要进服先用 mcbot_join。';
   const srv = st.server || {};
-  const addr = srv.host ? `${srv.host}:${srv.port}` : '未指定';
+  const addr = srv.host ? formatHostPort(srv.host, srv.port) : '未指定';
   if (!st.spawned) {
     if (st.kick && st.kick.reason) {
       return `当前不在线：被服务器踢出（原因：${st.kick.reason}）。已经停止自动重连，别自己再 mcbot_join，先把这件事告诉用户。`;
@@ -184,7 +199,7 @@ export async function join(address, port, version) {
   const now = await http('/state', { timeout: 2000 }).catch(() => null);
   if (now && now.spawned && now.server
       && String(now.server.host) === t.host && Number(now.server.port) === t.port) {
-    return `小钠已经在 ${t.host}:${t.port} 里了（在线，不用重进）`;
+    return `小钠已经在 ${formatHostPort(t.host, t.port)} 里了（在线，不用重进）`;
   }
   const v = String(version || '').trim();
   const r = await sendCmd(`join ${t.host} ${t.port}${v ? ` ${v}` : ''}`);

@@ -104,6 +104,19 @@ describe('bridgeTargetOf（连接模式 → 地址）', () => {
     expect(bridgeTargetOf({ mode: 'loopback', port: 'abc' }, '').base)
       .toBe('http://127.0.0.1:25565');
   });
+
+  it('IPv6：lan / public / MC_BRIDGE_URL 都会给 IPv6 地址加方括号', () => {
+    expect(bridgeTargetOf({ mode: 'lan', lanHost: '2001:db8::1', port: 43733 }, ''))
+      .toEqual({ mode: 'lan', base: 'http://[2001:db8::1]:43733' });
+    expect(bridgeTargetOf({ mode: 'lan', lanHost: '[2001:db8::1]', port: 43733 }, ''))
+      .toEqual({ mode: 'lan', base: 'http://[2001:db8::1]:43733' });
+    expect(bridgeTargetOf({ mode: 'lan', lanHost: '[2001:db8::1]:25566', port: 43733 }, ''))
+      .toEqual({ mode: 'lan', base: 'http://[2001:db8::1]:25566' });
+    expect(bridgeTargetOf({ mode: 'public', publicUrl: 'http://2001:db8::1:43733/' }, ''))
+      .toEqual({ mode: 'public', base: 'http://[2001:db8::1]:43733' });
+    expect(bridgeTargetOf({}, 'http://2001:db8::1:43733/'))
+      .toEqual({ mode: '', base: 'http://[2001:db8::1]:43733' });
+  });
 });
 
 describe('planAvailableFrom（服务器有没有 Plan）', () => {
