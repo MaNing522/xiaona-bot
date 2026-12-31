@@ -8,6 +8,7 @@
 // key 约定：g:<群号>（群聊）/ p:<QQ号>（单聊）。
 // 对外主要给 getEffective(key)：返回「全局 ∪ 会话覆盖」的合并结果，调用方无需关心三层。
 // ============================================================
+import fs from 'fs';
 import path from 'path';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
 import { config } from './config.js';
@@ -15,6 +16,21 @@ import { logger } from './logger.js';
 
 let SETTINGS_FILE = '';
 let store = {}; // { 'g:123': { reply?, keyword?, voice?, extraPrompt?, rateLimit:{…}, cooldown:{…}, engage:{…} } }
+let fileSig = '';
+
+function sigOf(file) {
+  try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}
+
+/** 文件被另一个进程（如独立 Web 面板）改过时重新加载，保持双进程一致 */
+function refreshIfChanged() {
+  if (!SETTINGS_FILE) return;
+  const sig = sigOf(SETTINGS_FILE);
+  if (sig === fileSig) return;
+  const d = readJsonSafe(SETTINGS_FILE, {}, 'chat-settings.json');
+  store = d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+  fileSig = sig;
+}
 
 const KEY_RE = /^(?:p|g):\d{5,14}$/;
 
@@ -30,6 +46,7 @@ export function initChatSettings(dir) {
   SETTINGS_FILE = path.join(dir, 'chat-settings.json');
   const d = readJsonSafe(SETTINGS_FILE, {}, 'chat-settings.json');
   store = d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+  fileSig = sigOf(SETTINGS_FILE);
   return store;
 }
 
@@ -41,21 +58,25 @@ export function isConvKey(key) {
 function persist() {
   if (!SETTINGS_FILE) return;
   writeJsonAtomic(SETTINGS_FILE, store);
+  fileSig = sigOf(SETTINGS_FILE);
 }
 
 /** 该会话的原始覆盖（未与全局合并），供网页显示"哪些是覆盖项" */
 export function overridesOf(key) {
   if (!isConvKey(key)) return {};
+  refreshIfChanged();
   return store[String(key)] || {};
 }
 
 /** 全部会话覆盖（副本），供网页列出 */
 export function allOverrides() {
+  refreshIfChanged();
   return JSON.parse(JSON.stringify(store));
 }
 
 /** 有覆盖记录的会话 key 列表 */
 export function listKeys() {
+  refreshIfChanged();
   return Object.keys(store);
 }
 
@@ -66,6 +87,7 @@ export function listKeys() {
 export function setPin(key, pinned) {
   const k = String(key || '');
   if (!isConvKey(k)) return { ok: false, error: 'key 格式错误（g:群号 或 p:QQ号）' };
+  refreshIfChanged();
   // 显式记录 true / false：false 表示"主人会话也手动取消置顶"，不再走默认置顶
   const cur = { ...(store[k] || {}), pin: !!pinned };
   store[k] = cur;
@@ -75,6 +97,7 @@ export function setPin(key, pinned) {
 
 /** 全部置顶的会话 key 列表 */
 export function pinnedKeys() {
+  refreshIfChanged();
   return Object.keys(store).filter((k) => store[k] && store[k].pin === true);
 }
 
@@ -98,6 +121,7 @@ function cleanNums(src, allowed) {
 export function set(key, patch = {}) {
   const k = String(key || '');
   if (!isConvKey(k)) return { ok: false, error: 'key 格式错误（g:群号 或 p:QQ号）' };
+  refreshIfChanged();
   const cur = JSON.parse(JSON.stringify(store[k] || {}));
 
   // ---- 布尔项：reply / voice / tieba（贴吧模式） ----
@@ -162,6 +186,7 @@ export function set(key, patch = {}) {
 
 /** 合并全局配置与该会话覆盖，得到"最终生效"的设置 */
 export function getEffective(key) {
+  refreshIfChanged();
   const g = config();
   const o = isConvKey(key) ? (store[String(key)] || {}) : {};
   const chat = g.chat || {};

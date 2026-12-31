@@ -8,6 +8,7 @@
 //
 // 数据存在 data/bindings.json：{ "qq": { "<QQ号>": { "ids": ["Steve"], "at": 时间 } }, "limits": { "<QQ号>": 数量 }, "unbinds": [{ "qq", "gameId", "at", "by" }] }
 // ============================================================
+import fs from 'fs';
 import path from 'path';
 import { renderCaptcha } from './captcha.js';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
@@ -30,6 +31,55 @@ let banFile = '';
 const pending = new Map();
 /** 绑定关系变化时的回调（index.js 注入：通知服务器刷新这些玩家的计分板） */
 let onChange = null;
+let fileSig = '';
+let banSig = '';
+
+function sigOf(p) {
+  try { const s = fs.statSync(p); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}
+
+/** 读 bindings.json 到内存（初始化与跨进程刷新共用） */
+function loadDataFile() {
+  const j = readJsonSafe(file, null, 'bindings.json');
+  if (j && j.qq && typeof j.qq === 'object') {
+    data = {
+      qq: j.qq,
+      limits: (j.limits && typeof j.limits === 'object' && !Array.isArray(j.limits)) ? { ...j.limits } : {},
+      unbinds: Array.isArray(j.unbinds) ? j.unbinds.filter((u) => u && u.qq && u.gameId) : [],
+    };
+  } else data = { qq: {}, limits: {}, unbinds: [] };
+  fileSig = sigOf(file);
+}
+
+/** 读 bans.json 到内存 */
+function loadBansFile() {
+  bans = {};
+  const bj = readJsonSafe(banFile, null, 'bans.json');
+  if (bj && typeof bj === 'object') {
+    for (const [k, v] of Object.entries(bj)) {
+      if (v && typeof v === 'object') {
+        bans[k] = {
+          until: Number(v.until) || 0,
+          reason: String(v.reason || ''),
+          at: Number(v.at) || 0,
+          // 封禁时被解绑的游戏ID，解封时按这份名单去游戏里解封
+          ids: Array.isArray(v.ids) ? v.ids.map(String).filter(Boolean) : [],
+        };
+      }
+    }
+  }
+  banSig = sigOf(banFile);
+}
+
+/** 另一个进程（独立 Web 面板）改过绑定/封禁文件时重新载入 */
+function refreshIfChanged() {
+  if (!file) return;
+  const fs1 = sigOf(file);
+  const bs1 = sigOf(banFile);
+  if (fs1 === fileSig && bs1 === banSig) return;
+  loadDataFile();
+  loadBansFile();
+}
 
 export function initBindings(saveDir, opts = {}) {
   file = path.join(saveDir, 'bindings.json');
@@ -46,29 +96,9 @@ export function initBindings(saveDir, opts = {}) {
   data = { qq: {}, limits: {}, unbinds: [] };
   bans = {};
   pending.clear();
-  const j = readJsonSafe(file, null, 'bindings.json');
-  if (j && j.qq && typeof j.qq === 'object') {
-    data = {
-      qq: j.qq,
-      limits: (j.limits && typeof j.limits === 'object' && !Array.isArray(j.limits)) ? { ...j.limits } : {},
-      unbinds: Array.isArray(j.unbinds) ? j.unbinds.filter((u) => u && u.qq && u.gameId) : [],
-    };
-  } else data = { qq: {}, limits: {}, unbinds: [] };
+  loadDataFile();
   sweepUnbinds();
-  const bj = readJsonSafe(banFile, null, 'bans.json');
-  if (bj && typeof bj === 'object') {
-    for (const [k, v] of Object.entries(bj)) {
-      if (v && typeof v === 'object') {
-        bans[k] = {
-          until: Number(v.until) || 0,
-          reason: String(v.reason || ''),
-          at: Number(v.at) || 0,
-          // 封禁时被解绑的游戏ID，解封时按这份名单去游戏里解封
-          ids: Array.isArray(v.ids) ? v.ids.map(String).filter(Boolean) : [],
-        };
-      }
-    }
-  }
+  loadBansFile();
   logger.info(`[绑定] 已加载 ${Object.keys(data.qq).length} 个 QQ 的绑定记录（每人上限 ${maxPerQq} 个游戏ID）`);
   if (Object.keys(bans).length) logger.info(`[绑定] 已加载 ${Object.keys(bans).length} 条封禁记录`);
 }
@@ -88,10 +118,12 @@ function notifyChange(ids) {
 
 function save() {
   writeJsonAtomic(file, data);
+  fileSig = sigOf(file);
 }
 
 function saveBans() {
   writeJsonAtomic(banFile, bans);
+  banSig = sigOf(banFile);
 }
 
 export function maxPerQQ() { return maxPerQq; }
@@ -110,6 +142,7 @@ export function setGlobalUnbindRetainDays(days) {
 
 /** 某个 QQ 实际生效的绑定上限：有单独覆盖用覆盖值，否则用全局默认 */
 export function limitOf(qq) {
+  refreshIfChanged();
   const key = String(qq || '');
   const o = data.limits && data.limits[key];
   const n = Number(o);
@@ -122,6 +155,7 @@ export function limitOf(qq) {
  * @returns {{ok:boolean, msg:string, max?:number}}
  */
 export function setLimit(qq, n) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, msg: 'QQ 号格式不对（5-14 位数字）' };
   const v = Math.floor(Number(n));
@@ -138,12 +172,14 @@ export function setLimit(qq, n) {
 
 /** 某个 QQ 绑定的游戏ID */
 export function getGameIdsOf(qq) {
+  refreshIfChanged();
   const e = entryOf(qq);
   return e && Array.isArray(e.ids) ? e.ids.slice() : [];
 }
 
 /** 所有已绑定的游戏ID（去重）—— 群消息就转发给这些账号 */
 export function getReceivers() {
+  refreshIfChanged();
   const set = new Set();
   for (const qq of Object.keys(data.qq)) {
     for (const id of getGameIdsOf(qq)) set.add(id);
@@ -157,6 +193,7 @@ export function getReceivers() {
  * 所有绑定入口都保证「一个游戏ID 只能绑一个QQ」，所以这里最多命中一个。
  */
 export function getQqOf(gameId) {
+  refreshIfChanged();
   const want = String(gameId || '').trim().toLowerCase();
   if (!want) return '';
   for (const qq of Object.keys(data.qq)) {
@@ -223,6 +260,7 @@ export function humanDuration(ms) {
 
 /** 该 QQ 是否在封禁中（过期自动清除）；是则返回记录，否则 null */
 export function isBanned(qq) {
+  refreshIfChanged();
   const key = String(qq || '');
   const e = bans[key];
   if (!e) return null;
@@ -245,6 +283,7 @@ function bannedMsg(e) {
  * @returns {{ok:boolean, error?:string, permanent?:boolean, until?:number, reason?:string, ids?:string[]}}
  */
 export function banUser(qq, timeStr, reason) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, error: 'QQ 号格式不对（5-14 位数字）' };
   const time = String(timeStr || '').trim();
@@ -269,6 +308,7 @@ export function banUser(qq, timeStr, reason) {
  * @returns {{ok:boolean, error?:string}}
  */
 export function unbanUser(qq) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, error: 'QQ 号格式不对（5-14 位数字）' };
   if (!bans[key]) return { ok: false, error: `QQ ${key} 不在封禁名单中` };
@@ -285,6 +325,7 @@ export function unbanUser(qq) {
  * @returns {{ok:boolean, error?:string, image?:Buffer, gameId?:string, count?:number, ttlSec?:number}}
  */
 export function startBind(qq, gameId) {
+  refreshIfChanged();
   sweepPending();
   const key = String(qq);
   const ban = isBanned(key);
@@ -316,6 +357,7 @@ export function startBind(qq, gameId) {
  * @returns {{handled:boolean, ok?:boolean, msg?:string}}
  */
 export function answerCaptcha(qq, text) {
+  refreshIfChanged();
   const key = String(qq);
   const p = pending.get(key);
   if (!p) return { handled: false };
@@ -374,6 +416,7 @@ export function answerCaptcha(qq, text) {
  * @returns {{ok:boolean, error?:string, ids?:string[]}}
  */
 export function forceBind(qq, gameId) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, error: 'QQ 号格式不对（5-14 位数字）' };
   const ban = isBanned(key);
@@ -403,6 +446,7 @@ export function forceBind(qq, gameId) {
 
 /** 解绑：arg 为游戏ID，或 all/全部 清空 */
 export function unbind(qq, arg) {
+  refreshIfChanged();
   const key = String(qq);
   const entry = data.qq[key];
   const ids = entry && Array.isArray(entry.ids) ? entry.ids : [];
@@ -430,6 +474,7 @@ export function unbind(qq, arg) {
 
 /** 强制解绑（主人/管理员用）：清掉某个 QQ 的全部绑定，或只清掉其中一个游戏ID */
 export function forceUnbind(qq, gameId) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, error: 'QQ 号格式不对（5-14 位数字）' };
   // 注意：必须拿存储里的那个数组本身。getGameIdsOf 返回的是副本，splice 副本等于没删
@@ -479,12 +524,14 @@ function sweepUnbinds() {
 
 /** 全部解绑记录（副本，含预计过期时间） */
 export function listUnbinds() {
+  refreshIfChanged();
   sweepUnbinds();
   return (data.unbinds || []).map((u) => ({ ...u, expireAt: Number(u.at) + unbindRetainMs }));
 }
 
 /** 清空全部解绑记录，返回清掉的条数 */
 export function clearUnbinds() {
+  refreshIfChanged();
   const n = Array.isArray(data.unbinds) ? data.unbinds.length : 0;
   data.unbinds = [];
   save();
@@ -493,6 +540,7 @@ export function clearUnbinds() {
 
 /** 删除一条解绑记录（按 qq + gameId + at 定位） */
 export function deleteUnbind(qq, gameId, at) {
+  refreshIfChanged();
   if (!Array.isArray(data.unbinds)) return { ok: false, error: '没有解绑记录' };
   const i = data.unbinds.findIndex((u) => u && String(u.qq) === String(qq)
     && String(u.gameId) === String(gameId) && Number(u.at) === Number(at));
@@ -507,6 +555,7 @@ export function deleteUnbind(qq, gameId, at) {
  * 被封禁的 QQ 不允许恢复（否则等于绕过封禁）。
  */
 export function restoreUnbind(qq, gameId, at) {
+  refreshIfChanged();
   const key = String(qq || '').trim();
   const id = String(gameId || '').trim();
   if (!/^\d{5,14}$/.test(key)) return { ok: false, error: 'QQ 号格式不对（5-14 位数字）' };
@@ -536,6 +585,7 @@ export function restoreUnbind(qq, gameId, at) {
 
 /** 全部生效中的封禁（先清过期），按时间倒序 */
 export function listBans() {
+  refreshIfChanged();
   const out = [];
   for (const qq of Object.keys(bans)) {
     const e = isBanned(qq);
@@ -547,6 +597,7 @@ export function listBans() {
 
 /** 面板用的绑定总览：已绑定用户（含上限/封禁）+ 解绑记录 + 保留期 */
 export function bindingOverview() {
+  refreshIfChanged();
   sweepUnbinds();
   const bound = [];
   for (const qq of Object.keys(data.qq)) {
@@ -576,6 +627,7 @@ export function bindingOverview() {
 
 /** 查看自己的绑定 */
 export function listOf(qq) {
+  refreshIfChanged();
   const ids = getGameIdsOf(qq);
   if (!ids.length) {
     return `你还没有绑定游戏ID。\n发送 #绑定 <游戏ID> 开始绑定（需输入图形验证码）。\n`

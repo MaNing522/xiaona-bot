@@ -38,6 +38,8 @@ import {
   listConversations as inboxList, getMessages as inboxMessages,
   markRead as inboxMarkRead, convName, setConvName,
 } from './qqInbox.js';
+import { isStandalone, coreMc, coreBridgeCall, getCoreSnapshot } from './coreRuntime.js';
+import { coreRpc } from './internalClient.js';
 
 const SNOWLUMA_DIR = path.join(ROOT, 'snowluma');
 const WEB_DIR = path.join(ROOT, 'web', 'index.html');
@@ -190,6 +192,123 @@ export function setTrialReset(cb) {
   trialReset = cb;
 }
 
+// ---------- 独立面板模式：运行时能力转发到 Bot 核心内部 API ----------
+// 同进程内嵌模式（默认）仍直接调用本地模块，行为与改造前一致。
+function standalone() {
+  return isStandalone();
+}
+function mcConnected() {
+  return standalone() ? !!coreMc().connected : isMcConnected();
+}
+function mcConfigured() {
+  return standalone() ? !!coreMc().configured : isMcConfigured();
+}
+function bridgeTarget() {
+  if (!standalone()) return getBridgeTarget();
+  const mc = coreMc();
+  return { mode: String(mc.mode || ''), base: String(mc.base || '') };
+}
+function remoteBridge(fn, ...args) {
+  return coreBridgeCall(fn, args);
+}
+async function apiGetPlayers(force = false) {
+  return standalone() ? remoteBridge('getPlayers', force) : getPlayers(force);
+}
+async function apiGetPlayerPositions(since = 0) {
+  return standalone() ? remoteBridge('getPlayerPositions', since) : getPlayerPositions(since);
+}
+async function apiGetGameBans() {
+  return standalone() ? remoteBridge('getGameBans') : getGameBans();
+}
+async function apiBanPlayers(names, banned, reason = '') {
+  return standalone() ? remoteBridge('banPlayers', names, banned, reason) : banPlayers(names, banned, reason);
+}
+async function apiBanEachPlayer(ids, banned, reason = '') {
+  return standalone() ? remoteBridge('banEachPlayer', ids, banned, reason) : banEachPlayer(ids, banned, reason);
+}
+async function apiUnbanEachPlayer(names, reason = '') {
+  return standalone() ? remoteBridge('unbanEachPlayer', names, reason) : unbanEachPlayer(names, reason);
+}
+async function apiRevokePunishments(ids, reason = '') {
+  return standalone() ? remoteBridge('revokePunishments', ids, reason) : revokePunishments(ids, reason);
+}
+async function apiGetHomes(name) {
+  return standalone() ? remoteBridge('getHomes', name) : getHomes(name);
+}
+async function apiPluxSetPassword(gameId, oldPassword, newPassword, allowRegister = false) {
+  return standalone()
+    ? remoteBridge('pluxSetPassword', gameId, oldPassword, newPassword, allowRegister)
+    : pluxSetPassword(gameId, oldPassword, newPassword, allowRegister);
+}
+
+async function apiForceBind(qq, gameId) {
+  return standalone() ? coreRpc('bindForce', [qq, gameId]) : forceBind(qq, gameId);
+}
+async function apiForceUnbind(qq, gameId) {
+  return standalone() ? coreRpc('bindUnbind', [qq, gameId]) : forceUnbind(qq, gameId);
+}
+async function apiBanUser(qq, time, reason) {
+  return standalone() ? coreRpc('bindBan', [qq, time, reason]) : banUser(qq, time, reason);
+}
+async function apiUnbanUser(qq) {
+  return standalone() ? coreRpc('bindUnban', [qq]) : unbanUser(qq);
+}
+async function apiStartBind(qq, gameId) {
+  if (!standalone()) return startBind(qq, gameId);
+  const r = await coreRpc('bindStart', [qq, gameId]);
+  if (r && r.pngBase64) {
+    r.image = Buffer.from(String(r.pngBase64), 'base64');
+    delete r.pngBase64;
+  }
+  return r;
+}
+async function apiAnswerCaptcha(qq, ans) {
+  return standalone() ? coreRpc('bindAnswer', [qq, ans]) : answerCaptcha(qq, ans);
+}
+async function apiUnbindSelf(qq, gameId) {
+  return standalone() ? coreRpc('bindUnbindSelf', [qq, gameId]) : unbindSelf(qq, gameId);
+}
+async function apiRestoreUnbind(qq, gameId, at) {
+  return standalone() ? coreRpc('bindRestore', [qq, gameId, at]) : restoreUnbind(qq, gameId, at);
+}
+async function apiDeleteUnbind(qq, gameId, at) {
+  return standalone() ? coreRpc('bindDeleteUnbind', [qq, gameId, at]) : deleteUnbind(qq, gameId, at);
+}
+async function apiClearUnbinds() {
+  return standalone() ? coreRpc('bindClearUnbinds', []) : clearUnbinds();
+}
+
+async function apiInboxList() {
+  return standalone() ? coreRpc('inboxList', []) : inboxList();
+}
+async function apiInboxMessages(key, after = 0) {
+  return standalone() ? coreRpc('inboxMessages', [key, after]) : inboxMessages(key, after);
+}
+async function apiInboxMarkRead(key) {
+  if (standalone()) await coreRpc('inboxMarkRead', [key]);
+  else inboxMarkRead(key);
+}
+async function apiInboxSetName(key, name) {
+  if (standalone()) await coreRpc('inboxSetName', [key, name]);
+  else setConvName(key, name);
+}
+
+async function apiQzoneStatus() {
+  return standalone() ? coreRpc('qzoneStatus', []) : qzoneStatus();
+}
+async function apiQzonePostNow() {
+  return standalone() ? coreRpc('qzonePostNow', []) : postQzoneNow();
+}
+async function apiPermRequest(qq) {
+  return standalone() ? coreRpc('permRequest', [qq]) : perm.requestAuth(qq);
+}
+async function apiTakeoverSet(key, mode) {
+  return standalone() ? coreRpc('takeoverSet', [key, mode]) : { modes: { ...takeover.modes }, prev: setTakeoverMode(key, mode, 'gui') };
+}
+async function apiTakeoverSend(key, text) {
+  return standalone() ? coreRpc('takeoverSend', [key, text]) : null;
+}
+
 // ---------- SnowLuma / QQ 连接状态 ----------
 // SnowLuma 注入真实 QQ.exe；只有 QQ 登录成功后它才会监听 OneBot WS（默认 3001）。
 // 所以「WS 端口在监听」≈「QQ 已登录且 SnowLuma 已就绪」，面板据此展示。
@@ -267,6 +386,7 @@ async function connectionStatus() {
     qqRunning: await probeQQ(),
     botConnected: bot.connected,
     botError: bot.lastError || '',
+    coreOnline: standalone() ? getCoreSnapshot().online : true,
     wsUrl: ONEBOT_WS,
     snowlumaWebui: `http://127.0.0.1:${slPort}`,
     snowlumaWebuiPort: slPort,
@@ -2307,17 +2427,17 @@ async function probeAiReachable() {
 
 async function handleHealth(res) {
   const botConnected = !!bot.connected;
-  const bt = getBridgeTarget();
-  const mcConfigured = isMcConfigured();
-  const mcConnected = mcConfigured ? isMcConnected() : false;
+  const bt = bridgeTarget();
+  const mcCfg = mcConfigured();
+  const mcConn = mcCfg ? mcConnected() : false;
   const aiEnabled = isAiEnabled();
   const aiReachable = aiEnabled ? await probeAiReachable() : false;
 
   const body = {
-    status: botConnected && (!mcConfigured || mcConnected) ? 'ok' : 'degraded',
+    status: botConnected && (!mcCfg || mcConn) ? 'ok' : 'degraded',
     uptime: Math.round(process.uptime()),
     bot: { connected: botConnected },
-    mcBridge: { configured: mcConfigured, connected: mcConnected, mode: bt.mode, base: bt.base },
+    mcBridge: { configured: mcCfg, connected: mcConn, mode: bt.mode, base: bt.base },
     ai: { enabled: aiEnabled, reachable: aiReachable },
     timestamp: new Date().toISOString(),
   };
@@ -2409,15 +2529,15 @@ function dimLabel(d) {
 
 async function homeSummary() {
   let base = '';
-  try { base = String(getBridgeTarget().base || ''); } catch {}
+  try { base = String(bridgeTarget().base || ''); } catch {}
   const address = base.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-  const configured = isMcConfigured();
-  const connected = isMcConnected();
+  const configured = mcConfigured();
+  const connected = mcConnected();
   let players = [];
   if (connected) {
     try {
       const list = await Promise.race([
-        getPlayers(),
+        apiGetPlayers(),
         new Promise((_, rej) => setTimeout(() => rej(new Error('超时')), 3000)),
       ]);
       players = (list || [])
@@ -2448,7 +2568,7 @@ function escXml(s) {
 /** PCL 自定义主页（WPF XAML）。PCL 不支持内嵌 HTML，这里只放卡片与跳转按钮。 */
 function pclHomepageXaml(base) {
   let addr = '';
-  try { addr = String(getBridgeTarget().base || '').replace(/^https?:\/\//i, '').replace(/\/+$/, ''); } catch {}
+  try { addr = String(bridgeTarget().base || '').replace(/^https?:\/\//i, '').replace(/\/+$/, ''); } catch {}
   const name = String(process.env.MC_SERVER_NAME || '').trim() || '服务器';
   const b = base || 'http://127.0.0.1';
   const e = escXml;
@@ -2955,7 +3075,7 @@ async function route(req, res, url) {
     const homes = [];
     for (const id of getGameIdsOf(sess.qq)) {
       try {
-        for (const h of await getHomes(id)) homes.push({ gameId: id, ...h });
+        for (const h of await apiGetHomes(id)) homes.push({ gameId: id, ...h });
       } catch (e) {
         homes.push({ gameId: id, error: String((e && e.message) || e) });
       }
@@ -2976,7 +3096,7 @@ async function route(req, res, url) {
       return sendJSON(res, 400, { ok: false, error: '新密码需要 6-32 位' });
     }
     try {
-      await pluxSetPassword(gameId, oldPassword, newPassword, true);
+      await apiPluxSetPassword(gameId, oldPassword, newPassword, true);
       return sendJSON(res, 200, { ok: true });
     } catch (e) {
       return sendJSON(res, 200, { ok: false, error: String((e && e.message) || e) });
@@ -2986,14 +3106,14 @@ async function route(req, res, url) {
     const b = await readBody(req);
     const gameId = String(b.gameId || '').trim();
     if (!gameId) return sendJSON(res, 400, { ok: false, error: '请选择要解绑的游戏ID' });
-    const r = unbindSelf(sess.qq, gameId);
+    const r = await apiUnbindSelf(sess.qq, gameId);
     if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
     logger.info(`[面板] QQ ${sess.qq} 自助解绑游戏ID ${gameId}`);
     return sendJSON(res, 200, { ok: true, msg: r.msg });
   }
   if (url.pathname === '/api/me/bind/start' && req.method === 'POST') {
     const b = await readBody(req);
-    const r = startBind(sess.qq, String(b.gameId || '').trim());
+    const r = await apiStartBind(sess.qq, String(b.gameId || '').trim());
     if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
     // startBind 返回的是 PNG Buffer，转成 data URL 给网页显示
     const img = Buffer.isBuffer(r.image) ? 'data:image/png;base64,' + r.image.toString('base64') : String(r.image || '');
@@ -3002,7 +3122,7 @@ async function route(req, res, url) {
   if (url.pathname === '/api/me/bind/verify' && req.method === 'POST') {
     const b = await readBody(req);
     const ans = String(b.code || '').trim();
-    const r = answerCaptcha(sess.qq, ans);
+    const r = await apiAnswerCaptcha(sess.qq, ans);
     if (!r.handled) return sendJSON(res, 400, { ok: false, error: '没有待验证的绑定，请先点「发送验证」' });
     if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.msg || '验证失败' });
     logger.info(`[面板] QQ ${sess.qq} 自助绑定成功：${r.msg || ''}`);
@@ -3055,17 +3175,17 @@ async function route(req, res, url) {
     if (mineSet && !mineSet.size) {
       return sendJSON(res, 200, { ok: true, since: 0, players: [], online: [], mine: true, boundIds: [] });
     }
-    if (!isMcConnected()) return sendJSON(res, 200, { ok: false, error: 'MC 服务器还没连上桥' });
+    if (!mcConnected()) return sendJSON(res, 200, { ok: false, error: 'MC 服务器还没连上桥' });
     try {
       const since = Number(new URL(req.url, 'http://x').searchParams.get('since')) || 0;
-      const d = await getPlayerPositions(since);
+      const d = await apiGetPlayerPositions(since);
       if (d.unit !== 'chunk') {
         return sendJSON(res, 502, { ok: false, error: '服务器 mod 版本过旧（需要 2.12.0），请先把新版 mod 放到 MC 服务器' });
       }
       // 在线名单带维度：图例里显示「在线 · 主世界」
       let online = [];
       try {
-        online = (await getPlayers()).map((p) => ({ name: p.name, dim: p.dim || '' }));
+        online = (await apiGetPlayers()).map((p) => ({ name: p.name, dim: p.dim || '' }));
       } catch { /* 忽略 */ }
       let players = Array.isArray(d.players) ? d.players : [];
       if (mineSet) {
@@ -3126,7 +3246,7 @@ async function route(req, res, url) {
       const b = await readBody(req);
       const target = String(b.qq || '').trim();
       const gameId = String(b.gameId || '').trim();
-      const r = forceBind(target, gameId);
+      const r = await apiForceBind(target, gameId);
       if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
       logger.info(`[面板] ${sess.qq}(${sess.role}) 给 QQ ${target} 绑定游戏ID ${gameId}`);
       return sendJSON(res, 200, { ok: true, ids: r.ids });
@@ -3136,7 +3256,7 @@ async function route(req, res, url) {
       const b = await readBody(req);
       const target = String(b.qq || '').trim();
       const gameId = String(b.gameId || '').trim();
-      const r = forceUnbind(target, gameId);
+      const r = await apiForceUnbind(target, gameId);
       if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
       logger.info(`[面板] ${sess.qq}(${sess.role}) 解绑 QQ ${target} 的游戏ID ${gameId}`);
       return sendJSON(res, 200, { ok: true, ids: r.ids });
@@ -3159,7 +3279,7 @@ async function route(req, res, url) {
 
   if (url.pathname === '/api/status') {
     const ls = await connectionStatus();
-    const bt = getBridgeTarget();
+    const bt = bridgeTarget();
     return sendJSON(res, 200, {
       serviceUp: true,
       model: process.env.AI_MODEL || 'deepseek-flash',
@@ -3168,7 +3288,7 @@ async function route(req, res, url) {
       // 联网搜索 / 图像识别 / MC 桥：让状态页看得见当前切在哪个后端
       search: { enabled: isSearchEnabled(), provider: searchSettings().provider },
       vision: { provider: String(((config() && config().vision) || {}).provider || 'ai') },
-      mcBridge: { mode: bt.mode, base: bt.base, connected: isMcConnected() },
+      mcBridge: { mode: bt.mode, base: bt.base, connected: mcConnected() },
       ...ls,
     });
   }
@@ -3203,11 +3323,11 @@ async function route(req, res, url) {
   if (url.pathname === '/api/perm/request' && req.method === 'POST') {
     const { qq } = await readBody(req);
     if (!/^\d{5,14}$/.test(String(qq))) return sendJSON(res, 400, { error: 'QQ 号格式错误' });
-    const r = perm.requestAuth(String(qq));
-    if (r.ok && notifyOwner) {
+    const r = await apiPermRequest(String(qq));
+    if (r.ok && notifyOwner && !standalone()) {
       notifyOwner(`收到授权申请：QQ ${qq}\n主人请回复：\n#授权 ${qq}   同意\n#拒绝授权 ${qq}   拒绝`).catch(() => {});
     }
-    return sendJSON(res, 200, { ok: r.ok, msg: r.msg, pending: perm.listPending() });
+    return sendJSON(res, 200, { ok: r.ok, msg: r.msg, pending: r.pending || perm.listPending() });
   }
 
   // 授权变更仅由主人在 QQ 侧执行，面板不开放直接增删
@@ -3219,9 +3339,9 @@ async function route(req, res, url) {
     let gameBans = null;
     let gameBansProvider = '';
     let gameBansError = '';
-    if (isMcConnected()) {
+    if (mcConnected()) {
       try {
-        const gb = await getGameBans();
+        const gb = await apiGetGameBans();
         gameBans = gb.bans;
         gameBansProvider = gb.provider;
       } catch (e) {
@@ -3229,23 +3349,23 @@ async function route(req, res, url) {
       }
     }
     return sendJSON(res, 200, {
-      ok: true, ...bindingOverview(), gameBans, gameBansProvider, gameBansError, mcConnected: isMcConnected(),
+      ok: true, ...bindingOverview(), gameBans, gameBansProvider, gameBansError, mcConnected: mcConnected(),
     });
   }
   if (url.pathname === '/api/bindings' && req.method === 'POST') {
     const { action, qq, gameId, at, time, reason, player, id } = await readBody(req);
     if (action === 'unbind') {
-      const r = forceUnbind(qq, gameId);
+      const r = await apiForceUnbind(qq, gameId);
       return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ok: true, msg: r.msg, ids: r.ids } : { ok: false, error: r.error });
     }
     // QQ 号封禁：其名下已绑定的游戏ID 逐个同步进服务器封禁名单（每个 ID 单独确认是否真的生效）
     if (action === 'ban') {
-      const r = banUser(qq, time, reason);
+      const r = await apiBanUser(qq, time, reason);
       if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
       let synced = [];
       let failed = [];
-      if (r.ids && r.ids.length && isMcConnected()) {
-        const g = await banEachPlayer(r.ids, true, r.reason || 'QQ封禁')
+      if (r.ids && r.ids.length && mcConnected()) {
+        const g = await apiBanEachPlayer(r.ids, true, r.reason || 'QQ封禁')
           .catch(() => ({ done: [], failed: r.ids }));
         synced = g.done;
         failed = g.failed;
@@ -3254,12 +3374,12 @@ async function route(req, res, url) {
     }
     // 删除 QQ 封禁记录（解封，同时解除封禁时解绑的游戏ID 的游戏内封禁）
     if (action === 'unban') {
-      const r = unbanUser(qq);
+      const r = await apiUnbanUser(qq);
       if (!r.ok) return sendJSON(res, 400, { ok: false, error: r.error });
       let lifted = [];
       let failed = [];
-      if (r.ids && r.ids.length && isMcConnected()) {
-        const g = await unbanEachPlayer(r.ids).catch(() => ({ done: [], failed: r.ids }));
+      if (r.ids && r.ids.length && mcConnected()) {
+        const g = await apiUnbanEachPlayer(r.ids).catch(() => ({ done: [], failed: r.ids }));
         lifted = g.done;
         failed = g.failed;
       }
@@ -3269,8 +3389,8 @@ async function route(req, res, url) {
     if (action === 'revokeGame') {
       const rid = String(id || '').trim();
       if (!/^[A-Za-z0-9_-]{3,64}$/.test(rid)) return sendJSON(res, 400, { ok: false, error: '惩罚ID格式不对' });
-      if (!isMcConnected()) return sendJSON(res, 400, { ok: false, error: 'MC 服务器未连接' });
-      const g = await revokePunishments([rid]).catch(() => ({ done: [], failed: [rid] }));
+      if (!mcConnected()) return sendJSON(res, 400, { ok: false, error: 'MC 服务器未连接' });
+      const g = await apiRevokePunishments([rid]).catch(() => ({ done: [], failed: [rid] }));
       if (!g.done.includes(rid)) return sendJSON(res, 400, { ok: false, error: '撤销失败（原版名单请按玩家名解封）', failed: g.failed });
       return sendJSON(res, 200, { ok: true, done: g.done });
     }
@@ -3278,9 +3398,9 @@ async function route(req, res, url) {
     if (action === 'banGame' || action === 'unbanGame') {
       const name = String(player || gameId || '').trim();
       if (!/^[\p{L}\p{N}_]{1,16}$/u.test(name)) return sendJSON(res, 400, { ok: false, error: '游戏ID 格式不对' });
-      if (!isMcConnected()) return sendJSON(res, 400, { ok: false, error: 'MC 服务器未连接' });
+      if (!mcConnected()) return sendJSON(res, 400, { ok: false, error: 'MC 服务器未连接' });
       const banned = action === 'banGame';
-      const r = await banPlayers([name], banned, banned ? String(reason || '').trim() : '');
+      const r = await apiBanPlayers([name], banned, banned ? String(reason || '').trim() : '');
       if (!r) return sendJSON(res, 400, { ok: false, error: '调用服务器失败（mod 版本过旧？）' });
       // 新版 mod 会明确返回 ok:false + error（如 Paradigm 存储后端不支持、命令执行失败）
       if (r.ok === false) return sendJSON(res, 400, { ok: false, error: String(r.error || '服务器执行失败') });
@@ -3292,15 +3412,15 @@ async function route(req, res, url) {
     }
     // 解绑记录：撤销（重新绑回） / 删除单条
     if (action === 'restoreUnbind') {
-      const r = restoreUnbind(qq, gameId, at);
+      const r = await apiRestoreUnbind(qq, gameId, at);
       return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ok: true } : { ok: false, error: r.error });
     }
     if (action === 'deleteUnbind') {
-      const r = deleteUnbind(qq, gameId, at);
+      const r = await apiDeleteUnbind(qq, gameId, at);
       return sendJSON(res, r.ok ? 200 : 400, r.ok ? { ok: true } : { ok: false, error: r.error });
     }
     if (action === 'clearUnbinds') {
-      return sendJSON(res, 200, { ok: true, cleared: clearUnbinds() });
+      return sendJSON(res, 200, { ok: true, cleared: await apiClearUnbinds() });
     }
     return sendJSON(res, 400, { ok: false, error: '未知操作' });
   }
@@ -3317,11 +3437,11 @@ async function route(req, res, url) {
 
   // ---------- QQ 空间自动说说 ----------
   if (url.pathname === '/api/qzone/status') {
-    return sendJSON(res, 200, { ok: true, ...qzoneStatus() });
+    return sendJSON(res, 200, { ok: true, ...(await apiQzoneStatus()) });
   }
   if (url.pathname === '/api/qzone/post-now' && req.method === 'POST') {
     try {
-      const r = await postQzoneNow();
+      const r = await apiQzonePostNow();
       return sendJSON(res, 200, { ok: true, ...r });
     } catch (e) {
       return sendJSON(res, 502, { ok: false, error: e.message });
@@ -3370,11 +3490,12 @@ async function route(req, res, url) {
   if (url.pathname === '/api/qq/conversations' && req.method === 'GET') {
     const fx = await fetchGroupsAndFriends();
     const names = new Map([...fx.groups, ...fx.friends].map((x) => [x.key, x.name]));
-    const list = inboxList().map((c) => {
+    const rawList = await apiInboxList();
+    const list = await Promise.all(rawList.map(async (c) => {
       const name = names.get(c.key) || c.name || c.id;
-      if (name !== c.name) setConvName(c.key, name);
+      if (name !== c.name) await apiInboxSetName(c.key, name);
       return { ...c, name };
-    });
+    }));
     return sendJSON(res, 200, { ok: true, connected: bot.connected, list });
   }
 
@@ -3385,10 +3506,10 @@ async function route(req, res, url) {
     const after = Number(url.searchParams.get('after') || 0) || 0;
     const fx = await fetchGroupsAndFriends();
     const hit = [...fx.groups, ...fx.friends].find((x) => x.key === key);
-    if (hit) setConvName(key, hit.name);
-    const name = hit ? hit.name : (convName(key) || key.slice(2));
-    const list = inboxMessages(key, after);
-    inboxMarkRead(key);
+    if (hit) await apiInboxSetName(key, hit.name);
+    const name = hit ? hit.name : (standalone() ? (await coreRpc('inboxConvName', [key])) || key.slice(2) : (convName(key) || key.slice(2)));
+    const list = await apiInboxMessages(key, after);
+    await apiInboxMarkRead(key);
     return sendJSON(res, 200, {
       ok: true, key, name,
       kind: key.startsWith('g:') ? 'group' : 'private',
@@ -3405,6 +3526,14 @@ async function route(req, res, url) {
     if (!/^(g|p):\d{5,14}$/.test(k)) return sendJSON(res, 400, { ok: false, error: 'key 格式错误' });
     if (!t) return sendJSON(res, 400, { ok: false, error: '内容为空' });
     if (t.length > 2000) return sendJSON(res, 400, { ok: false, error: '太长了（最多 2000 字）' });
+    if (standalone()) {
+      try {
+        const r = await coreRpc('inboxSend', [k, t]);
+        return sendJSON(res, 200, { ok: true, message: r && r.message ? r.message : null });
+      } catch (e) {
+        return sendJSON(res, 200, { ok: false, error: e.message });
+      }
+    }
     const send = getSendMsg();
     if (!send) return sendJSON(res, 200, { ok: false, error: '机器人未连接 SnowLuma' });
     try {
@@ -3475,6 +3604,8 @@ async function route(req, res, url) {
     if (!writeEnvValues(envUpdates)) return sendJSON(res, 500, { ok: false, error: '写入 .env 失败' });
     if (!writeJsonAtomic(CONFIG_PATH, next)) return sendJSON(res, 500, { ok: false, error: '写入 config.json 失败' });
     reloadConfig(); // 立即热加载生效（MC 桥换地址/开关由 index.js 的配置监听在 1 秒内重连）
+    // 独立面板模式下让 Bot 核心也立刻重读（核心自己有 1 秒轮询兜底，这里只是更快）
+    if (standalone()) coreRpc('reloadConfig', []).catch(() => {});
     return sendJSON(res, 200, { ok: true, config: config(), env: readEnvValues() });
   }
 
@@ -3509,18 +3640,26 @@ async function route(req, res, url) {
     const { key, mode } = await readBody(req);
     if (!/^(p|g):\d{5,14}$/.test(String(key))) return sendJSON(res, 400, { error: 'key 格式错误（p:QQ 或 g:群号）' });
     if (!['auto', 'manual', 'hybrid'].includes(String(mode))) return sendJSON(res, 400, { error: 'mode 应为 auto/manual/hybrid' });
-    setTakeoverMode(key, mode, 'gui');
-    return sendJSON(res, 200, { ok: true, modes: { ...takeover.modes } });
+    const r = await apiTakeoverSet(key, mode);
+    return sendJSON(res, 200, { ok: true, modes: { ...(r && r.modes ? r.modes : takeover.modes) } });
   }
   if (url.pathname === '/api/takeover') {
     return sendJSON(res, 200, { modes: { ...takeover.modes }, msgs: takeover.msgs.slice(-120), audit: takeover.audit.slice(-20) });
   }
   if (url.pathname === '/api/takeover/send' && req.method === 'POST') {
     const { key, text } = await readBody(req);
-    const send = getSendMsg();
-    if (!send) return sendJSON(res, 200, { ok: false, error: '机器人未连接 SnowLuma' });
     const text2 = String(text || '').trim();
     if (!/^(p|g):\d{5,14}$/.test(String(key)) || !text2) return sendJSON(res, 400, { error: 'key 或内容格式错误' });
+    if (standalone()) {
+      try {
+        await apiTakeoverSend(key, text2);
+        return sendJSON(res, 200, { ok: true });
+      } catch (e) {
+        return sendJSON(res, 200, { ok: false, error: e.message });
+      }
+    }
+    const send = getSendMsg();
+    if (!send) return sendJSON(res, 200, { ok: false, error: '机器人未连接 SnowLuma' });
     const isGroup = String(key).startsWith('g:');
     const id = String(key).slice(2);
     try {

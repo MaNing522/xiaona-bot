@@ -240,6 +240,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | AI / 上下文 | config.json 的 `ai` 段 | `thinking` 是否思考、`reasoningEffort` 思考强度（auto/low/high/max）、`contextMessages` 注入条数（5~100，默认 40）、`temperature`；网页「全局设置」可改，热加载生效 |
 | 唤起会话 | `ENGAGE_DEBUG` | 置 `true` 打印唤起判断的额度消耗，便于排查 |
 | 面板 | `WEBUI_HOST` / `WEBUI_HTTPS` / `WEBUI_PORT` / `WEBUI_HTTP_PORT` / `WEBUI_USER` / `WEBUI_PASSWORD` | 密码留空则面板不启动；默认 HTTP 80，设 `WEBUI_HTTPS=true` 即切回 HTTPS（443）；`WEBUI_HTTP_PORT` 为 HTTP→HTTPS 跳转端口，仅 HTTPS 模式生效（0=关闭）；`WEBUI_HOST` 支持 IPv6（填 `::` 或 `[::]` 可同时监听 IPv4/IPv6） |
+| 独立面板（可选） | `WEBUI_STANDALONE` / `BOT_INTERNAL_PORT` / `BOT_INTERNAL_TOKEN` | 设 `WEBUI_STANDALONE=1` 后 `src/index.js` 只提供本机内部 API（`127.0.0.1:3100`），另起 `node src/webuiMain.js` 独立跑面板；面板经内部 API 取状态/转发命令，进程重启互不影响（也可 `pm2 start ecosystem.config.cjs`）。令牌留空自动生成到 `data/internal-token.json` |
 | 面板证书 | `WEBUI_TLS_TRUST` / `OPENSSL_BIN` | 仅 `WEBUI_HTTPS=true` 时生效；默认 `true` 自动把本地根 CA 装进当前用户受信任根证书（Chrome/Edge 不再报不安全）；设 `false` 不改系统证书库。`OPENSSL_BIN` 指定 openssl 路径 |
 | MC 桥 | `MC_BRIDGE_URL` / `MC_BRIDGE_SECRET` / `MC_BRIDGE_GROUP` | 桥地址、签名密钥、桥接群号 |
 | MC 桥 | `MC_SERVER_NAME` | 喂给 AI 的服务器名字（可留空）。地址自动取自 `MC_BRIDGE_URL`；这些值只在 `.env`，不入库 |

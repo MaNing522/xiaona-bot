@@ -13,15 +13,25 @@ import { logger } from './logger.js';
 const FILE = path.join(ROOT, 'data', 'conv-stats.json');
 let data = null;
 let timer = null;
+let fileSig = '';
+
+function sigOf(file) {
+  try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}
 
 function ensure() {
-  if (data) return data;
+  if (data) {
+    // 本进程有未落盘的计数时以内存为准；否则文件被别的进程改过就重读（独立 Web 面板）
+    if (timer) return data;
+    if (sigOf(FILE) === fileSig) return data;
+  }
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
     data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   } catch (e) {
     data = {};
   }
+  fileSig = sigOf(FILE);
   return data;
 }
 
@@ -33,6 +43,7 @@ function saveNow() {
     const tmp = FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(data));
     fs.renameSync(tmp, FILE);
+    fileSig = sigOf(FILE);
   } catch (e) {
     logger.warn('[统计] 保存会话统计失败:', e.message);
   }

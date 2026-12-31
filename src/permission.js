@@ -9,6 +9,7 @@
 // BOT_OWNER_BACKUP 是「主人2」（.env 写死的主人，留空不启用）；BOT_ADMINS 是写死的管理员。
 // 命令能管理的是：主人（仅所有者可增删，等级 0）/ 管理员 / 授权用户 / 黑名单（持久化到 auth.json）。
 // ============================================================
+import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import { writeJsonAtomic, readJsonSafe } from './datafile.js';
@@ -32,15 +33,49 @@ let blacklist = [];     // 黑名单：不响应其消息（转发除外，持�
 let blacklistBy = {};   // 黑名单来源：QQ -> owner/master/admin（谁拉黑的，决定谁能解除）
 let pending = [];       // 待主人审批的申请（持久化）
 let favors = {};        // 好感度：QQ(或游戏ID) -> 0-100 的数值（持久化，默认 FAVOR_DEFAULT）
+let authSig = '';       // auth.json 的文件指纹（mtime:size），跨进程改动能自动重读
+let pendingSig = '';    // pending.json 的文件指纹
 
 /** 等级 -> 中文名（#授权 命令用；也是显示名） */
 export const LEVEL_NAMES = { 0: '主人', 1: '管理员', 2: '授权用户', 3: '普通用户', 4: '黑名单' };
 
+function sigOf(file) {
+  try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}
+
+/** 从磁盘重新载入持久化名单（初始化与跨进程刷新共用） */
+function loadPersisted() {
+  const a = readJsonSafe(AUTH_FILE, {}, 'auth.json');
+  authorized = Array.isArray(a.authorized) ? a.authorized.map(String) : [];
+  extraOwners = Array.isArray(a.extraOwners) ? a.extraOwners.map(String) : [];
+  extraAdmins = Array.isArray(a.extraAdmins) ? a.extraAdmins.map(String) : [];
+  blacklist = Array.isArray(a.blacklist) ? a.blacklist.map(String) : [];
+  blacklistBy = (a.blacklistBy && typeof a.blacklistBy === 'object' && !Array.isArray(a.blacklistBy)) ? { ...a.blacklistBy } : {};
+  // 旧存档没有来源记录：按最高档视为所有者拉黑，避免管理员擅自解除历史黑名单
+  for (const q of blacklist) if (!blacklistBy[q]) blacklistBy[q] = 'owner';
+  favors = (a.favors && typeof a.favors === 'object' && !Array.isArray(a.favors)) ? { ...a.favors } : {};
+  const p = readJsonSafe(PENDING_FILE, {}, 'pending.json');
+  pending = Array.isArray(p.pending) ? p.pending.map(String) : [];
+  authSig = sigOf(AUTH_FILE);
+  pendingSig = sigOf(PENDING_FILE);
+}
+
+/** 另一个进程（独立 Web 面板）改过 auth/pending 文件时重新载入 */
+function refreshIfChanged() {
+  if (!AUTH_FILE) return;
+  const a = sigOf(AUTH_FILE);
+  const p = sigOf(PENDING_FILE);
+  if (a === authSig && p === pendingSig) return;
+  loadPersisted();
+}
+
 function save() {
   writeJsonAtomic(AUTH_FILE, { authorized, extraOwners, extraAdmins, blacklist, blacklistBy, favors });
+  authSig = sigOf(AUTH_FILE);
 }
 function savePending() {
   writeJsonAtomic(PENDING_FILE, { pending });
+  pendingSig = sigOf(PENDING_FILE);
 }
 
 /**
@@ -54,21 +89,12 @@ export function init(dir) {
   owner = String(process.env.BOT_OWNER || '').trim();
   master2 = String(process.env.BOT_OWNER_BACKUP || '').trim();
   admins = (process.env.BOT_ADMINS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const a = readJsonSafe(AUTH_FILE, {}, 'auth.json');
-  authorized = Array.isArray(a.authorized) ? a.authorized.map(String) : [];
-  extraOwners = Array.isArray(a.extraOwners) ? a.extraOwners.map(String) : [];
-  extraAdmins = Array.isArray(a.extraAdmins) ? a.extraAdmins.map(String) : [];
-  blacklist = Array.isArray(a.blacklist) ? a.blacklist.map(String) : [];
-  blacklistBy = (a.blacklistBy && typeof a.blacklistBy === 'object' && !Array.isArray(a.blacklistBy)) ? { ...a.blacklistBy } : {};
-  // 旧存档没有来源记录：按最高档视为所有者拉黑，避免管理员擅自解除历史黑名单
-  for (const q of blacklist) if (!blacklistBy[q]) blacklistBy[q] = 'owner';
-  favors = (a.favors && typeof a.favors === 'object' && !Array.isArray(a.favors)) ? { ...a.favors } : {};
-  const p = readJsonSafe(PENDING_FILE, {}, 'pending.json');
-  pending = Array.isArray(p.pending) ? p.pending.map(String) : [];
+  loadPersisted();
 }
 
 /** 返回角色：owner(所有者) | master(主人) | admin(管理员) | authorized(授权用户) | guest(普通用户) */
 export function role(userId) {
+  refreshIfChanged();
   const id = String(userId);
   if (owner && id === owner) return 'owner';
   if (master2 && id === master2) return 'master';
@@ -169,6 +195,7 @@ export function hasPermission(userId) {
 
 // ---------- 直接授权（仅主人调用） ----------
 export function grant(userId) {
+  refreshIfChanged();
   const id = String(userId);
   const wasPending = pending.includes(id);
   pending = pending.filter((q) => q !== id);
@@ -182,6 +209,7 @@ export function grant(userId) {
 }
 
 export function revoke(userId) {
+  refreshIfChanged();
   const id = String(userId);
   const i = authorized.indexOf(id);
   if (i >= 0) {
@@ -204,6 +232,7 @@ function envLocked(userId) {
 
 /** 是否为黑名单用户（不响应其消息） */
 export function isBlacklisted(userId) {
+  refreshIfChanged();
   return blacklist.includes(String(userId));
 }
 
@@ -213,6 +242,7 @@ export function isBlacklisted(userId) {
  * @returns {{ok:boolean, msg:string, level?:number}}
  */
 export function setLevel(userId, level, byRole = 'owner') {
+  refreshIfChanged();
   const id = String(userId);
   const lv = Number(level);
   if (!Number.isInteger(lv) || lv < 0 || lv > 4) return { ok: false, msg: '等级需为 0-4' };
@@ -317,9 +347,9 @@ export function setLevelBy(actorId, targetId, level) {
   return setLevel(targetId, lv, 'admin');
 }
 
-export function listBlacklist() { return blacklist.slice(); }
-export function listExtraOwners() { return extraOwners.slice(); }
-export function listExtraAdmins() { return extraAdmins.slice(); }
+export function listBlacklist() { refreshIfChanged(); return blacklist.slice(); }
+export function listExtraOwners() { refreshIfChanged(); return extraOwners.slice(); }
+export function listExtraAdmins() { refreshIfChanged(); return extraAdmins.slice(); }
 
 // ---------- 等级变更监听（供黑名单→服务器封禁名单同步用） ----------
 let levelListener = null;
@@ -350,6 +380,7 @@ export function requestAuth(userId) {
 
 /** 主人同意授权（同时清待审） */
 export function approveAuth(userId) {
+  refreshIfChanged();
   const id = String(userId);
   const i = pending.indexOf(id);
   const g = grant(id); // grant 会自动移除 pending
@@ -358,6 +389,7 @@ export function approveAuth(userId) {
 
 /** 主人拒绝授权 */
 export function rejectAuth(userId) {
+  refreshIfChanged();
   const id = String(userId);
   const i = pending.indexOf(id);
   if (i >= 0) {
@@ -368,8 +400,8 @@ export function rejectAuth(userId) {
   return false;
 }
 
-export function listAuthorized() { return authorized.slice(); }
-export function listPending() { return pending.slice(); }
+export function listAuthorized() { refreshIfChanged(); return authorized.slice(); }
+export function listPending() { refreshIfChanged(); return pending.slice(); }
 export function getOwner() { return owner; }
 /** 主人2（.env BOT_OWNER_BACKUP）：未填写时返回空字符串 */
 export function getMaster2() { return master2; }

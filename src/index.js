@@ -39,6 +39,7 @@ import { recordIncoming, recordOutgoing } from './qqInbox.js';
 import * as mcBot from './mcbot.js';
 import { bump as bumpConvStat } from './convStats.js';
 import { ROOT } from './paths.js';
+import { startInternalApi } from './internalApi.js';
 
 // 显式指定 .env 路径，避免受启动目录影响
 dotenv.config({ path: path.join(ROOT, '.env') });
@@ -94,6 +95,8 @@ const QQ_REQUEST_APPROVE = (process.env.QQ_REQUEST_APPROVE || 'true') !== 'false
 // ---------- 配置自检：没配的功能直接停用（不报错、也不半死不活） ----------
 const AI_ENABLED = isAiEnabled();
 const WEBUI_ENABLED = !!String(process.env.WEBUI_PASSWORD || '').trim();
+// 独立面板模式：面板由 src/webuiMain.js 单独进程跑，本进程只提供内部 API（127.0.0.1）
+const WEBUI_STANDALONE = String(process.env.WEBUI_STANDALONE || '').trim() === '1';
 const OWNER_ENABLED = !!(String(process.env.BOT_OWNER || '').trim() || String(process.env.BOT_OWNER_BACKUP || '').trim());
 // 联网搜索：后端与开关在 config.json 的 search 段（off/baidu/deepseek/custom），实时判定、热切换
 function searchEnabled() { return isSearchEnabled(); }
@@ -5055,8 +5058,26 @@ setAudioConverter(async (data) => {
 });
 // 供 WebUI 人工接管发送消息
 setSendMsg((action, params) => callApi(action, params));
-if (WEBUI_ENABLED) {
+
+// 内部 API：只监听 127.0.0.1，供独立 Web 面板进程读取状态/日志、转发命令
+// （同进程内嵌面板模式也会启动，便于随时切到独立面板，且不影响现有部署）
+if (String(process.env.BOT_INTERNAL || '1') !== '0') {
+    startInternalApi({
+        hooks: {
+            callApi,
+            trialChat: runTrialChat,
+            trialReset: resetTrialChat,
+            notifyOwner,
+            reloadConfig: applyLiveConfig,
+        },
+    }).then((r) => logger.info(`内部 API 已就绪：http://${r.host}:${r.port}（仅本机回环）`))
+        .catch((e) => logger.error('❌ 内部 API 启动失败:', e.message));
+}
+
+if (WEBUI_ENABLED && !WEBUI_STANDALONE) {
     startWebUI().catch((e) => logger.error('❌ WebUI 启动失败:', e.message));
+} else if (WEBUI_STANDALONE) {
+    logger.info('面板独立进程模式（WEBUI_STANDALONE=1）：本进程不启动网页面板，请另起 node src/webuiMain.js');
 } else {
     logger.info('未配置 WEBUI_PASSWORD，网页控制面板已停用（.env 里补上即自动启用）。');
 }
