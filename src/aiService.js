@@ -263,6 +263,11 @@ export function extractTextToolCalls(content, tools = []) {
   });
   // 4) DeepSeek 的 DSML 标签：<|DSML|invoke name="x"><|DSML|parameter name="k">v</|DSML|parameter></|DSML|invoke>
   //    （中转常把它原样当正文吐出来，之前会整段发到聊天里）
+  //    竖线可能是半角 | 也可能是全角 ｜，两个之间还可能夹空格（<| |DSML| |tool_calls>），
+  //    先把「标记」本身归一化成 <|DSML|，正文里的其它字符一个都不动。
+  if (/DSML/i.test(text)) {
+    text = text.replace(/<\s*(\/?)\s*[|｜]\s*[|｜]?\s*DSML\s*[|｜]\s*[|｜]?\s*/gi, '<$1|DSML|');
+  }
   const dsmlInvoke = /<\|{1,2}\s*DSML\s*\|{1,2}\s*invoke\b([^>]*)>([\s\S]*?)<\/\|{1,2}\s*DSML\s*\|{1,2}\s*invoke\s*>/gi;
   text = text.replace(dsmlInvoke, (whole, attrs, inner) => {
     const nm = String(attrs || '').match(/name\s*=\s*["']?([A-Za-z0-9_]+)/i);
@@ -279,8 +284,10 @@ export function extractTextToolCalls(content, tools = []) {
     calls.push(c);
     return '';
   });
-  // 5) 还残留的 DSML 标签（外层包裹、残缺片段）一律清掉，绝不能发到聊天里
-  text = text.replace(/<\/?\|{1,2}\s*DSML\s*\|{1,2}[^>]*>/gi, '');
+  // 5) 还残留的 DSML 标记（外层包裹 / 残缺片段 / 工具名不认识）：从标记处把后面整段丢掉。
+  //    宁可这一轮不说话，也绝不把本该写进文件的内容当聊天正文发出去。
+  const leftover = text.search(/<\/?\|{1,2}\s*DSML\s*\|{1,2}/i);
+  if (leftover >= 0) text = text.slice(0, leftover);
   return { content: text.trim(), tool_calls: calls.length ? calls : null };
 }
 
