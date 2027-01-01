@@ -16,7 +16,7 @@ export const MEDIA_LIMITS = {
 };
 
 /** 允许 AI 读取并发送的本地目录（相对项目根） */
-const ALLOWED_MEDIA_DIRS = ['media', 'web/assets', 'data/maps', 'data/mcbot', 'data/media'];
+const ALLOWED_MEDIA_DIRS = ['media', 'web/assets', 'data/maps', 'data/media', 'data/created'];
 
 function isInside(child, parent) {
   const rel = path.relative(parent, child);
@@ -33,7 +33,7 @@ export function resolveMediaFile(p, root = ROOT) {
   if (!st.isFile()) throw new Error(`不是文件：${abs}`);
   const dirs = ALLOWED_MEDIA_DIRS.map((rel) => path.resolve(root, rel));
   if (!dirs.some((d) => isInside(abs, d))) {
-    throw new Error('为了安全，本地媒体只能来自 media/、web/assets/、data/media/、data/maps/、data/mcbot/ 目录');
+    throw new Error('为了安全，本地媒体只能来自 media/、web/assets/、data/media/、data/maps/、data/created/ 目录');
   }
   return abs;
 }

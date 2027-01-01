@@ -47,9 +47,18 @@ describe('媒体段构造与安全校验', () => {
     const fseg = buildFileSegment({ file: 'media/cat.png' }, { root });
     expect(fseg.data.name).toBe('cat.png');
 
+    // AI 自己创建的文件放 data/created/，允许发出去
+    const created = path.join(root, 'data', 'created');
+    fs.mkdirSync(created, { recursive: true });
+    fs.writeFileSync(path.join(created, 'note.txt'), 'hello');
+    expect(() => resolveMediaFile('data/created/note.txt', root)).not.toThrow();
+
     // 项目根目录下的 .env 等敏感文件不能发
     fs.writeFileSync(path.join(root, '.env'), 'SECRET=1');
     expect(() => resolveMediaFile('.env', root)).toThrow(/为了安全/);
+    // data/ 下的其它目录不在白名单（比如日志、数据库）
+    fs.writeFileSync(path.join(root, 'data', 'secret.txt'), 'x');
+    expect(() => resolveMediaFile('data/secret.txt', root)).toThrow(/为了安全/);
     expect(() => buildImageSegment({ file: '../outside.png' }, { root })).toThrow();
     expect(() => resolveMediaFile('media/missing.png', root)).toThrow(/文件不存在/);
 

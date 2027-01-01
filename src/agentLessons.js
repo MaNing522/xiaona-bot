@@ -20,7 +20,7 @@ const MAX_TEXT = 240;
 const TASK_PATTERNS = [
     ['web_search', /(联网|搜一下|搜索|查一下|帮我查|百度|google|\bsearch\b|\blook\s*up\b)/i],
     ['mc_command', /(控制台|服务器命令|mc_command|\b(?:gamemode|whitelist|pardon|deop|setblock|fill|execute)\b)/i],
-    ['mc_client', /(mcbot|进服|客户端|挖矿|砍树|寻路|自动玩|跟随|打怪|pvp)/i],
+    ['browse', /(网页|链接|网站|打开.*(页|链接)|截图|browse|open_url|page_action)/i],
     ['qzone', /(说说|空间|qzone)/i],
     ['image', /(识图|看看图|截图|图片里|这张图|analyze_image)/i],
     ['memory', /(记住|记得|记忆|回忆|remember|recall)/i],
@@ -30,7 +30,7 @@ const TASK_PATTERNS = [
 ];
 
 const APP_PATTERNS = [
-    ['minecraft', /(minecraft|我的世界|mc\s|mcbot|服务器|进服|玩家|方块)/i],
+    ['minecraft', /(minecraft|我的世界|mc\s|服务器|进服|玩家|方块)/i],
     ['qq', /(qq|群聊|私聊|群里|好友)/i],
     ['panel', /(面板|网页|webui|后台)/i],
     ['notes', /(笔记|note)/i],

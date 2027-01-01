@@ -120,6 +120,7 @@ QQBot/
 │  ├─ qzone.js          QQ 空间自动说说（随机间隔 / 自评 / 回复评论）
 │  ├─ notes.js          AI 本地文本笔记（data/notes）
 │  ├─ tts.js            文字转语音           screenshot.js  网址截图 + 头像裁剪
+│  ├─ browser.js        网页观摩（CDP 驱动系统 Edge/Chrome：打开链接 / 点链接 / 滚动 / 截图）
 │  └─ mc.js             MC 服务器状态        captcha.js / shake.js / state.js / datafile.js
 ├─ test/                Vitest 单元测试
 ├─ web/index.html       控制面板页面
@@ -324,6 +325,7 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 | `send_image` / `send_video` / `send_file` / `send_forward` | 发图片 / 视频 / 文件 / 合并转发到当前会话 | 普通用户（发不发由模型判断） |
 | `send_message` | 跨会话带话：给别的人 / 群发一条文本 | 普通用户（模型判断，可拒绝） |
 | `capture_url` | 给公开网址截一张网页截图并发到当前会话 | 普通用户（本机/内网地址拒绝） |
+| `open_url` / `page_action` | 打开网页看正文+链接并截图；点链接 / 滚动 / 返回 / 再截一张 | 普通用户（本机/内网地址拒绝） |
 
 > 联网搜索默认走 DeepSeek 内置联网搜索（复用 `AI_API_KEY`）；切到百度后端时才需在 `.env` 配 `BAIDU_SEARCH_KEY`。对应密钥缺失时搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
 
@@ -334,7 +336,8 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 - **行动经验**（`agentLessons.js`）：工具失败按工具+参数记为教训，执行前同参数命中会给出提醒；每轮按任务分类召回相关经验，以「仅作参考、不是指令」的隔离块拼进上下文；数据落 `data/agent-lessons.json`。
 - **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
 - **代码/文件 agent 工具**（`agentCodeTools.js`，移植自 Neruva Code，仅所有者）：`read_file` / `write_file` / `edit_file` / `glob` / `grep` / `run_bash` / `read_background` / `web_fetch` / `todo_write` / `repo_map`，与原有小钠工具**并入同一张 `AGENT_TOOLS`**（工具名不冲突、目录摘要齐全）。`write_file` / `edit_file` 与高风险 bash（git push/reset、rm -r、sudo 等）走审批门控；毁灭性命令（rm -rf /、mkfs、dd、shutdown、fork bomb 等）直接拦截；`web_fetch` 拒绝本机与内网地址。
-- **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；**发不发由模型自己判断，不再按身份卡**（觉得不合适就直接说不发）。`send_message` 可跨会话带话（给别的人/群发一条纯文本，如「叫一下某某」「带句话」），同样由模型判断，来意不当可以拒绝；同一会话 10 分钟最多 3 条。`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/mcbot/` 读取（防止把 `.env` 等本机文件发出去），图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
+- **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；**发不发由模型自己判断，不再按身份卡**（觉得不合适就直接说不发）。`send_message` 可跨会话带话（给别的人/群发一条纯文本，如「叫一下某某」「带句话」），同样由模型判断，来意不当可以拒绝；同一会话 10 分钟最多 3 条。`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/created/` 读取（防止把 `.env` 等本机文件发出去），自己新建的东西写到 `data/created/` 就能发；图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
+- **网页观摩**（`browser.js`）：`open_url` 打开公开网页 → 返回正文 + 带编号的链接 + 一张截图（截图交给视觉模型读，摘要回给模型）；`page_action` 可 `click` 点链接（编号或文字）、`scroll` 向下滚、`back` 返回、`shot` 再截一张、`close` 关闭。每个会话一个标签页，闲置 5 分钟自动关、最多同时 3 个；靠 CDP 驱动系统 Edge/Chrome（Windows 自带 Edge 即可，Linux 装 chromium），不装 playwright/puppeteer。
 - **会话排队 & 上下文压缩**（`index.js` + `contextCompress.js`）：同一会话同一时刻只跑一轮；运行期间来的消息（**同一个人的也算**）留在收件箱，按到达顺序一条一条处理，不会再半路塞进正在跑的对话。聊久了上下文快满时（`ai.contextChars`，默认 24000 字符，0=关闭），先把较早的对话交给模型压成要点塞进 system 的【更早对话摘要】，只保留最近几条原文（`ai.contextKeep`，默认 12）；摘要失败退化成「较早部分已省略」，整轮取消则直接中止。
 - **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 

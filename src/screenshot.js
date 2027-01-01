@@ -45,7 +45,7 @@ function uniqueName(dir, ext) {
 }
 
 /** 找一个能用来做网址截图的浏览器；找不到返回 '' */
-function findBrowser() {
+export function findBrowser() {
     const custom = String(process.env.XIAONA_CHROME || process.env.CHROME_PATH || '').trim();
     if (custom && fs.existsSync(custom)) return custom;
     if (IS_WIN) return EDGE_CANDIDATES.find((p) => fs.existsSync(p)) || '';

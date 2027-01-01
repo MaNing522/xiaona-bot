@@ -58,6 +58,43 @@ export const AGENT_TOOLS = [
   {
     minRole: 'guest',
     function: {
+      name: 'open_url',
+      description: '打开一个**公开网页**（http/https）看一眼：把页面正文、可点链接（带编号）交给你，同时把一张网页截图发到当前会话。对方说「打开这个链接」「看看这个页面」「帮我查查这个网站」时用。本机 / 内网地址会被拒绝。想进页面里的某个链接，不要重新 open_url，用 `page_action` 点它的编号。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '要打开的网址（http:// 或 https://，公开地址）' },
+        },
+        required: ['url'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.openUrl) return '当前场景不能打开网页（只有 QQ 聊天里可以）。';
+      return ctx.openUrl({ url: String(args.url || '').trim() });
+    },
+  },
+  {
+    minRole: 'guest',
+    function: {
+      name: 'page_action',
+      description: '操作刚用 `open_url` 打开的页面。action=click 点某个链接/按钮（target 传链接编号如 "3"，或链接文字片段）；scroll 向下滚一屏；back 返回上一页；shot 再截一张图发到当前会话；close 关掉。click / scroll / back 都会返回新的正文与链接编号。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['click', 'scroll', 'back', 'shot', 'close'], description: '要做的动作' },
+          target: { type: 'string', description: 'click 时必填：链接编号（如 "3"）或链接文字片段' },
+        },
+        required: ['action'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.pageAction) return '当前场景不能操作网页（只有 QQ 聊天里可以）。';
+      return ctx.pageAction({ action: String(args.action || '').trim(), target: args.target == null ? '' : String(args.target) });
+    },
+  },
+  {
+    minRole: 'guest',
+    function: {
       name: 'capture_url',
       description: '给一个**公开的 http(s) 网址**截一张网页截图，并发送到当前会话。对方说「截个图」「看看这个网页长什么样」「这个页面报什么错」时用。本机 / 内网地址会被拒绝；如果链接是下载文件、需要登录或一打开就跳转，可能截不出正常页面，失败时如实说明。',
       parameters: {
@@ -128,162 +165,6 @@ export const AGENT_TOOLS = [
       }[raw] || raw;
       return `${pos}${label ? `\n所在维度：${label}` : ''}`;
     },
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_join',
-      description: '让小钠用自带的 MC 客户端（离线登录，默认名 xiaona，Baritone 式寻路/挖矿/飞行）进入一个服务器。地址只填域名/IP（可带 :端口），不要带 http://。已经在同一个服务器里时调用不会重连（直接回“已在里面”），所以不确定时也可以放心先 mcbot_status 看一眼再决定。被服务器踢出后不会自动重连；除非用户明确要求重进，否则不要自己再 join。',
-      parameters: {
-        type: 'object',
-        properties: {
-          address: { type: 'string', description: '服务器地址，如 play.example.com 或 1.2.3.4:25565' },
-          port: { type: 'number', description: '端口，默认 25565；地址里已带端口时可不填' },
-          version: { type: 'string', description: '可选，如 1.21.11；不填用客户端默认版本' },
-        },
-        required: ['address'],
-      },
-    },
-    run: async (args, ctx) => ctx.mcbot.join(
-      String(args.address || '').trim(),
-      Number(args.port) || 25565,
-      String(args.version || '').trim(),
-    ),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_leave',
-      description: '让小钠退出当前进入的 MC 服务器（同时停掉正在执行的任务）。',
-      parameters: { type: 'object', properties: {} },
-    },
-    run: async (args, ctx) => ctx.mcbot.leave(),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_status',
-      description: '查看小钠 MC 客户端的状态：服务器、是否已进服、坐标、血量、饥饿、背包、附近玩家、当前任务进度。进服后先看这个。',
-      parameters: { type: 'object', properties: {} },
-    },
-    run: async (args, ctx) => ctx.mcbot.status(),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_map',
-      description: '画一张小钠附近地形的俯视地图：自动保存成 PNG 并发到当前 QQ 会话，同时返回地形摘要（方块分布/海拔/水域），并让视觉模型看一眼画面（水、岩浆、建筑、道路、玩家位置）。用户想看地形/周围环境时用。',
-      parameters: {
-        type: 'object',
-        properties: {
-          radius: { type: 'number', description: '半径（格），8~64，默认 32；越大越慢' },
-          look: { type: 'boolean', description: '是否让视觉模型描述画面，默认 true' },
-        },
-      },
-    },
-    run: async (args, ctx) => ctx.mcbotMap(Number(args.radius) || 32, args.look !== false),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_mapitem',
-      description: '把小钠物品栏里的地图物品（filled_map）导出成图片并发到当前 QQ 会话，同时把画面内容交给你：占比最大的地形/水域、未探索比例、图上标记数，接了视觉模型时还有画面描述。要求小钠身上有地图、且这张图已经探索过。',
-      parameters: {
-        type: 'object',
-        properties: {
-          look: { type: 'boolean', description: '是否让视觉模型描述画面，默认 true' },
-        },
-      },
-    },
-    run: async (args, ctx) => ctx.mcbotMapItem(args.look !== false),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_captcha',
-      description: '取最近的登录验证码地图（AuthMe captcha，图上画着数字），发到当前 QQ 会话，并附视觉识别结果（仅供参考）。把图给用户看，等用户告诉你验证码是多少，再用 mcbot_command 发服务器要求的命令（如 /captcha 数字）；不要自己猜数字提交。',
-      parameters: {
-        type: 'object',
-        properties: {
-          look: { type: 'boolean', description: '是否让视觉模型描述画面，默认 true' },
-        },
-      },
-    },
-    run: async (args, ctx) => ctx.mcbotCaptcha(args.look !== false),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_hud',
-      description: '读小钠 MC 客户端的界面信息：最近聊天、屏幕标题/副标题/动作栏、侧边计分板、Boss 栏。服务器提示、验证码要求、任务目标都在这里，遇到看不懂的局面先调它。',
-      parameters: { type: 'object', properties: {} },
-    },
-    run: async (args, ctx) => ctx.mcbotHud(),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_chat',
-      description: '让小钠在游戏公屏发言。要执行服务器管理命令请用 mc_command（控制台，不需要进服）。',
-      parameters: {
-        type: 'object',
-        properties: { text: { type: 'string', description: '要说的话（最多 200 字）' } },
-        required: ['text'],
-      },
-    },
-    run: async (args, ctx) => ctx.mcbot.chat(String(args.text || '').trim()),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_command',
-      description: '以小钠**自己的 MC 客户端（玩家身份）**发一条玩家命令，只有在它已经进服、且命令必须由这个玩家发出时才用（如 /login、/reg、/spawn、/home、/tpa）。**服务器管理命令（tp/give/gamemode/time/weather/ban/op/setblock/data…）一律用 mc_command 走控制台，绝对不要为了跑命令去 mcbot_join 进服。**',
-      parameters: {
-        type: 'object',
-        properties: { command: { type: 'string', description: '命令内容，如 /login 密码 或 spawn' } },
-        required: ['command'],
-      },
-    },
-    run: async (args, ctx) => ctx.mcbot.command(String(args.command || '').trim()),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_cmd',
-      description: [
-        '给小钠的 MC 客户端下任务指令（进服后使用），原样转给游戏客户端。常用：',
-        'goto x y z（寻路过去）、fly x y z（鞘翅飞过去）、collect <方块> [数量]（扫描并挖矿，如 collect diamond_ore 8）、',
-        'develop（自动发育：木头→石镐→铁镐→钻石套）、pvp [玩家]（打最近的/指定玩家）、mace [玩家]（重锤跳劈）、',
-        'follow [玩家]（跟随）、stop（停）、xray 开/关/auto（反矿透策略）、toss [n]（丢垃圾）。',
-      ].join(''),
-      parameters: {
-        type: 'object',
-        properties: { command: { type: 'string', description: '任务指令，如 goto 100 64 100' } },
-        required: ['command'],
-      },
-    },
-    run: async (args, ctx) => ctx.mcbot.run(String(args.command || '').trim()),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_players',
-      description: '查看小钠客户端渲染范围内（默认 64 格，最多 256 格）能看到哪些玩家及距离。',
-      parameters: {
-        type: 'object',
-        properties: { radius: { type: 'number', description: '观察半径（格），默认 64' } },
-      },
-    },
-    run: async (args, ctx) => ctx.mcbot.nearbyPlayers(Number(args.radius) || 64),
-  },
-  {
-    minRole: 'admin',
-    function: {
-      name: 'mcbot_inventory',
-      description: '查看小钠 MC 客户端背包里的物品和数量。',
-      parameters: { type: 'object', properties: {} },
-    },
-    run: async (args, ctx) => ctx.mcbot.inventory(),
   },
   {
     minRole: 'admin',
@@ -773,7 +654,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'send_image',
-      description: '发送一张图片到当前会话。url 传公开图片地址（http/https）；file 传本地媒体路径（只能从 media/、web/assets/、data/media/、data/maps/、data/mcbot/ 读取，上限 10MB）。用于发图片/表情包，不要只在正文里假装发了图。',
+      description: '发送一张图片到当前会话。url 传公开图片地址（http/https）；file 传本地媒体路径（只能从 media/、web/assets/、data/media/、data/maps/、data/created/ 读取，上限 10MB）。用于发图片/表情包，不要只在正文里假装发了图。',
       parameters: {
         type: 'object',
         properties: {
@@ -809,7 +690,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'send_file',
-      description: '发送一个文件到当前会话（可选 name 指定显示的文件名）。url 传公开文件地址，或 file 传媒体目录里的本地文件（上限 10MB；更大的请用 url）。',
+      description: '发送一个文件到当前会话（可选 name 指定显示的文件名）。url 传公开文件地址；file 传本地文件，只能来自 media/、web/assets/、data/media/、data/maps/、data/created/（上限 10MB，更大的请用 url）。自己刚创建的文件先写到 data/created/ 再发。',
       parameters: {
         type: 'object',
         properties: {

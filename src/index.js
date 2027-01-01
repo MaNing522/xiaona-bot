@@ -28,6 +28,7 @@ import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverO
 import { handleScheduler, initScheduler } from './scheduler.js';
 import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { cropSquare, captureUrl } from './screenshot.js';
+import * as browser from './browser.js';
 import { parseCrossTarget, allowCrossSend, CROSS_MAX_LEN, CROSS_MAX_PER_WINDOW } from './crossSend.js';
 import { compressMessages } from './contextCompress.js';
 import { buildHelp } from './help.js';
@@ -44,7 +45,6 @@ import * as chatCfg from './chatSettings.js';
 import { initNotes, writeNote, readNote } from './notes.js';
 import { initQzone, ownPostsText } from './qzone.js';
 import { recordIncoming, recordOutgoing } from './qqInbox.js';
-import * as mcBot from './mcbot.js';
 import { bump as bumpConvStat } from './convStats.js';
 import { ROOT } from './paths.js';
 import { startInternalApi } from './internalApi.js';
@@ -1125,7 +1125,7 @@ async function describeGeneratedImage(file, question) {
 
 // ---------- MC 登录验证码（AuthMe 地图验证码） ----------
 // headless 检测到验证码提示会把地图导出并留档（最近 5 张）；
-// AI 通过 mcbot_captcha 取图发到会话，人工确认数字后再用 mcbot_command 提交——不自动猜数字。
+// AI 自己生成的图片（网页截图等）：先发到会话，再让视觉模型看一眼，使模型"知道自己发了什么画面"。
 
 /**
  * read_history 不填条数时默认拉多少条（config.json 的 memory.expectedHistory）。
@@ -1191,27 +1191,36 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         if (Array.isArray(ownSaid)) ownSaid.push(t);
         if (typeof noteSaid === 'function') noteSaid(t);
     };
-    // 地图（地形俯视图 / 物品栏地图）共用：发图到当前会话 → 视觉模型看一眼 → 摘要交给模型
-    const emitMap = async (m, look = true) => {
+    // 网页截图存到可发送的媒体目录（data/media 在白名单里）
+    const WEB_SHOT_DIR = path.join(SAVE_DIR, 'media');
+    // 网页截图 → 发到当前会话 → 视觉模型看一眼（模型自己看不见图，看不到就会瞎说）
+    const shootPage = async (file) => {
         let sent = false;
-        if (sendImage && m && m.path) {
-            try {
-                await sendImage(m.path);
-                sent = true;
-                markSent('（发了一张地图图片）');
-            } catch (e) {
-                logger.warn('[地图] 发送失败:', e.message);
-            }
+        try {
+            await sendSegments([segImageB64(fs.readFileSync(file))]);
+            sent = true;
+            markSent('（发了一张网页截图）');
+        } catch (e) {
+            logger.warn('[网页] 截图发送失败:', e.message);
         }
-        const parts = [String((m && m.summary) || '地图已生成。').trim()];
-        // 物品地图自带一份按占比算出来的文字画面（没接视觉模型时也能让 AI“看见”）
-        if (m && m.analysis) parts.push(String(m.analysis));
-        if (look !== false && m && m.path) {
-            const seen = await describeGeneratedImage(m.path);
-            if (seen) parts.push(`地图画面：${seen}`);
+        const seen = sent
+            ? await describeGeneratedImage(file, '这是网页截图：用一两句话说明画面主要内容；有报错、验证码或重要信息就点出来。')
+            : '';
+        return { sent, seen };
+    };
+    // 一次网页操作的结果 = 一张截图 + 正文与链接编号
+    const withShot = async (page) => {
+        let head;
+        try {
+            const file = await browser.screenshot(key, WEB_SHOT_DIR);
+            const { sent, seen } = await shootPage(file);
+            head = sent
+                ? `已发一张网页截图到当前会话${seen ? `（画面：${seen}）` : ''}。`
+                : '截图没发出去（当前场景不能发图）。';
+        } catch (e) {
+            head = `截图失败：${e.message}`;
         }
-        parts.push(sent ? '图片已经发到当前会话。' : '当前场景发不了图片，只能把摘要给你。');
-        return parts.join('\n');
+        return `${head}\n${browser.formatPage(page)}`;
     };
     return {
         // 审批门控 / 行动经验都按「这个人」隔离
@@ -1296,6 +1305,43 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
             const seen = await describeGeneratedImage(shot.file, '这张网页截图里是什么内容？有没有报错或重要信息？');
             return `已把 ${shot.url} 的截图发到当前会话${seen ? `；画面：${seen}` : ''}。正文里不必再重复描述截图。`;
         },
+        // 打开网页：正文 + 带编号的链接 + 一张截图发到会话
+        openUrl: async ({ url } = {}) => {
+            if (!sendSegments) return '当前场景不能打开网页（只有 QQ 聊天里可以）。';
+            const target = String(url || '').trim();
+            if (!target) return '没有给要打开的网址。';
+            let out;
+            try {
+                out = await browser.openUrl(key, target);
+            } catch (e) {
+                return `打开失败：${e.message}`;
+            }
+            return withShot(out.page);
+        },
+        // 页面动作：点链接 / 滚动 / 返回 / 再截一张 / 关闭
+        pageAction: async ({ action, target } = {}) => {
+            if (!sendSegments) return '当前场景不能操作网页（只有 QQ 聊天里可以）。';
+            const act = String(action || '').trim().toLowerCase();
+            if (!['click', 'scroll', 'back', 'shot', 'close'].includes(act)) {
+                return '动作只能是 click / scroll / back / shot / close。';
+            }
+            if (act === 'shot') {
+                try {
+                    const { sent, seen } = await shootPage(await browser.screenshot(key, WEB_SHOT_DIR));
+                    return sent ? `截图已发到当前会话${seen ? `（画面：${seen}）` : ''}。` : '截图没发出去（当前场景不能发图）。';
+                } catch (e) {
+                    return `截图失败：${e.message}`;
+                }
+            }
+            let out;
+            try {
+                out = await browser.pageAction(key, act, target);
+            } catch (e) {
+                return `操作失败：${e.message}`;
+            }
+            if (act === 'close') return '页面已关闭。';
+            return withShot(out.page);
+        },
         notifyOwner: async (message) => {
             const t = String(message || '').trim();
             if (!t) return '要发给主人的内容为空。';
@@ -1351,63 +1397,11 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         // 管理员/主人经 AI 执行游戏命令（经桥转发给服务端；白名单由 mod 侧把关）
         runCommand: (cmd) => runMcCommandBridge(cmd),
         suggestCommand: (cmd) => suggestMcCommand(cmd),
-        // 小钠自己的 MC 客户端（headless 子进程，离线名 xiaona）：进服、下指令、看地图
-        mcbot: mcBot,
         // 待处理的好友申请 / 进群申请 / 群邀请（引用卡片回复被吞时，让 AI 直接查和批）
         requests: {
             list: () => listPendingRequests(),
             answer: (target, approve, reason) => answerPendingRequest(target, approve, reason),
         },
-        // 生成附近地形俯视图：存盘 → 发到当前会话 → 让视觉模型看一眼 → 摘要回给模型
-        mcbotMap: async (radius, look = true) => {
-            let m;
-            try {
-                m = await mcBot.map(radius);
-            } catch (e) {
-                return `地图生成失败：${e.message}`;
-            }
-            return emitMap(m, look);
-        },
-        // 物品栏里的地图物品（filled_map）→ 图片发到当前会话
-        mcbotMapItem: async (look = true) => {
-            let m;
-            try {
-                m = await mcBot.mapItem();
-            } catch (e) {
-                return `地图导出失败：${e.message}`;
-            }
-            return emitMap(m, look);
-        },
-        // 登录验证码地图（AuthMe）：取最近一张 → 发到当前会话 → 视觉读数字（只作参考，等人工确认）
-        mcbotCaptcha: async (look = true) => {
-            let c;
-            try {
-                c = await mcBot.captcha();
-            } catch (e) {
-                return `验证码地图导出失败：${e.message}`;
-            }
-            let sent = false;
-            if (sendImage && c.path) {
-                try {
-                    await sendImage(c.path);
-                    sent = true;
-                    markSent('（发了验证码地图）');
-                } catch (e) {
-                    logger.warn('[MCbot] 验证码图发送失败:', e.message);
-                }
-            }
-            let digits = '';
-            if (look !== false && c.path) {
-                const seen = await describeGeneratedImage(c.path, '这是 Minecraft 登录插件的验证码地图，请读出图中验证码的数字（通常 4~6 位），只输出数字，不要解释。');
-                digits = (String(seen).match(/\d{3,8}/) || [])[0] || '';
-            }
-            const parts = ['验证码地图已就绪' + (sent ? '，图片已发到当前会话' : '') + '。'];
-            parts.push(digits ? `视觉识别（仅供参考，必须让用户确认）：${digits}` : '视觉没能可靠读出数字，请让用户直接看图片确认。');
-            parts.push('等用户告诉你验证码是多少，再用 mcbot_command 发服务器要求的命令（如 /captcha 数字）。不要自己猜数字提交。');
-            return parts.join('\n');
-        },
-        // 界面信息：最近聊天 / 屏幕标题 / 计分板 / Boss栏
-        mcbotHud: () => mcBot.hud(),
         // 主人/所有者经 AI 拉取 GitHub 更新（直连+镜像兜底）；重启等这条回复发完再执行
         selfUpdate: async () => {
             const res = await fetchAndApplyUpdate();
@@ -4326,7 +4320,7 @@ async function runAI(job, signal = null) {
                     if (Array.isArray(ids) && ids.length) voiceSent = true;
                     return ids;
                 },
-                // mcbot_map 用：把生成的图片发到当前 QQ 会话（base64，SnowLuma 在容器里也能取到）
+                // AI 发图片用：把生成的图片发到当前 QQ 会话（base64，SnowLuma 在容器里也能取到）
                 sendImage: async (file) => {
                     if (signal && signal.aborted) return;
                     await sendReply(first.event, [segImageB64(fs.readFileSync(file))]);

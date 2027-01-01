@@ -228,7 +228,7 @@ describe('行动经验 / 教训（agentLessons）', () => {
   it('任务分类与应用识别', () => {
     expect(classifyTask('帮我搜一下今天天气')).toBe('web_search');
     expect(classifyTask('服务器控制台执行 gamemode')).toBe('mc_command');
-    expect(classifyTask('让 mcbot 去挖矿')).toBe('mc_client');
+    expect(classifyTask('打开这个网页截图看看')).toBe('browse');
     expect(classifyTask('随便聊聊')).toBe('other');
     expect(inferApp('去 minecraft 服务器进服')).toBe('minecraft');
   });
