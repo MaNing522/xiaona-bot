@@ -203,9 +203,23 @@ describe('decideSkip（是否跳过回复）', () => {
     expect(decideSkip('随便说点', false, false)).toBe(false);
   });
 
-  it('允许跳过 + 没写【REPLY:是】→ 跳过', () => {
-    expect(decideSkip('嗯嗯', true, false)).toBe(true);
+  it('允许跳过 + 只写了标记或全空 → 跳过（确实没内容可说）', () => {
+    expect(decideSkip('【REPLY:是】', true, false)).toBe(true);
+    expect(decideSkip('  \n ', true, false)).toBe(true);
     expect(decideSkip('【REPLY:否】', true, false)).toBe(true);
+  });
+
+  it('关键：允许跳过但写了正文、只是漏了标记 → 照发，不能吞（"该接不接"的根因）', () => {
+    expect(decideSkip('嗯嗯', true, false)).toBe(false);
+    expect(decideSkip('在呢，怎么了', true, false)).toBe(false);
+    expect(decideSkip('【VOICE:是】在呢～', true, false)).toBe(false);
+  });
+
+  it('漏写标记、只留一句自我判断（"不是在跟我说话"）→ 也不发', () => {
+    expect(decideSkip('这条不是在跟我说话', true, false)).toBe(true);
+    expect(decideSkip('不接，跳过这条', true, false)).toBe(true);
+    // 但正常正文里出现"不接"这种词不算（超过 30 字或不是整句判断）
+    expect(decideSkip('我不接这个活，你去找别人吧，我这周真的没空，实在抱歉，下次一定帮你', true, false)).toBe(false);
   });
 
   it('允许跳过 + 明确写了【REPLY:是】→ 不跳过', () => {

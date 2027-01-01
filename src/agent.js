@@ -937,22 +937,32 @@ export async function runAgentLoop({ messages, tools, chat, ctx, maxSteps = 24, 
 
 /**
  * 判定"这条是否要跳过不回复"（只在允许跳过时生效）。
- * 允许跳过时从严：只有明确写了【REPLY:是】才回。**但调过工具=明确在办事，必须放行**——
+ *
+ * 规则：**模型明确写了【REPLY:否】才跳过**；没写否、并且确实写了正文，就照常发出去。
+ * 以前是反过来（必须写【REPLY:是】才算接），模型一漏标记就整条被吞——
+ * 用户看到的是"该接话时不接"，其实是话写了没发。
+ * 调过工具 = 明确在办事，也必须放行（查了服务器却被当成"不是在叫我"吞掉的回归）。
  * 括号可能是中文【】也可能是英文[]（元数据行用的是[]），两种都认。
- * 否则模型去查了服务器、却因为没写标记被当成"不是在叫我"吞掉。
  * @param {string} reply    模型最终回复
  * @param {boolean} allowSkip 是否启用"判断要不要接话"
  * @param {boolean} usedTool  本轮是否调用过工具
  */
 export function decideSkip(reply, allowSkip, usedTool) {
   const s = String(reply || '');
-  // 模型自己明确写了【REPLY:否】= 它不想接话：任何场合都尊重，别逼它硬回一句
+  // 模型明确写了【REPLY:否】= 它判断不该接：任何场合都尊重，别逼它硬回一句
   // （被 @ 时 allowSkip=false，但它照样可能写"否"，以前会被剥成空串再兜底成"没听懂"）
   const no = /[【[]\s*REPLY\s*[:：]\s*(否|NO|no|false|0)\s*[】\]]/.test(s);
   if (no && !usedTool) return true;
-  if (!allowSkip) return false;
-  const yes = /[【[]\s*REPLY\s*[:：]\s*(是|YES|yes|true|1)\s*[】\]]/i.test(s);
-  return !yes && !usedTool;
+  if (!allowSkip || usedTool) return false;
+  // 去掉格式标记后还剩正文 = 确实想说话（漏写【REPLY:是】也照发）；只剩标记/空白才是"没内容"
+  const body = s
+    .replace(/[【[]\s*(?:REPLY|SEARCH|VOICE)\s*[:：][^】\]]*[】\]]/gi, '')
+    .replace(/[【[]\s*(?:REPLY|SEARCH|VOICE)\s*[:：][\s\S]*$/i, '')
+    .trim();
+  // 漏写【REPLY:否】、只留下一句"判断结论"（"不是在跟我说话"这类自我商量）：也按不接处理，
+  // 别把这种内部话当正文发到群里
+  const meta = body.length <= 30 && /(不接|不回复|无需回复|不用回|不是(在)?跟我|没在叫我|不是对我说|跳过这条)/.test(body);
+  return !body || meta;
 }
 
 /**
