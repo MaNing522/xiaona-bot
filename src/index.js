@@ -28,6 +28,7 @@ import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverO
 import { handleScheduler, initScheduler } from './scheduler.js';
 import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { cropSquare } from './screenshot.js';
+import { parseCrossTarget, allowCrossSend, CROSS_MAX_LEN, CROSS_MAX_PER_WINDOW } from './crossSend.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
 import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
@@ -687,7 +688,6 @@ const segText = (t) => ({ type: 'text', data: { text: t } });
 const segAt = (qq) => ({ type: 'at', data: { qq: String(qq) } });
 // 本地文件用纯路径（NapCat 直接按本地文件解析，避免 file:// 方案解析歧义）
 const segFile = (f) => String(f).replace(/\\/g, '/');
-const segImage = (f) => ({ type: 'image', data: { file: segFile(f) } });
 // 语音必须内嵌 base64：SnowLuma 可能跑在 Docker 里，读不到宿主机的 voice_cache 路径
 // （EACCES/ENOENT 导致语音发不出去）；base64 由它自己落临时文件再转 silk，本机和容器都能用。
 const segRecord = (f) => {
@@ -1123,13 +1123,53 @@ function expectedHistoryCount() {
     return Number.isFinite(n) && n > 0 ? Math.min(200, Math.round(n)) : 40;
 }
 
+// ---------- 跨会话带话（AI 决定给别的人 / 别的群发消息） ----------
+const crossSendLog = new Map(); // 会话键 → 最近的发送时间戳（只在内存里，重启清零）
+
+/**
+ * 替人给别的 QQ / 群带一句话。
+ *
+ * 只发纯文本（不经过媒体段构造）：避免被用来 @全体成员 或刷图；
+ * 同一会话 10 分钟最多 3 条，超了直接拒绝——模型会如实转告对方过会儿再说。
+ * 发不发、内容怎么写由模型判断（提示词里写明可以不代传）。
+ *
+ * @param {object} event  当前 QQ 事件（用于兜底限流键）
+ * @param {string} memKey 当前会话的记忆键（限流按会话算）
+ * @param {{target?:string, message?:string}} o
+ */
+async function crossSendTo(event, memKey, { target, message } = {}) {
+    const parsed = parseCrossTarget(target);
+    if (parsed.error) return `没发出去：${parsed.error}`;
+    const body = String(message || '').trim();
+    if (!body) return '没发出去：要带的内容是空的。';
+    const gate = allowCrossSend(crossSendLog, memKey || String((event && (event.group_id || event.user_id)) || ''));
+    if (!gate.ok) {
+        const mins = Math.max(1, Math.ceil(gate.retryAfterMs / 60000));
+        return `没发出去：这个会话 10 分钟内最多带 ${CROSS_MAX_PER_WINDOW} 次话，已经用完了；如实告诉对方过 ${mins} 分钟再说。`;
+    }
+    const isGroup = parsed.kind === 'group';
+    try {
+        const r = await callApi(isGroup ? 'send_group_msg' : 'send_private_msg', {
+            [isGroup ? 'group_id' : 'user_id']: Number(parsed.id),
+            message: [segText(body.slice(0, CROSS_MAX_LEN))],
+        });
+        if (r && r.status && r.status !== 'ok') {
+            return `没发出去：${(r && (r.wording || r.message)) || 'QQ 接口返回失败'}`;
+        }
+        return `话已经带到${isGroup ? `群 ${parsed.id}` : ` QQ ${parsed.id}`}；正文里不要再复述这句内容。`;
+    } catch (e) {
+        return `没发出去：${e.message}`;
+    }
+}
+
 /**
  * 组装当前会话的工具上下文。
  * @param {string} key  记忆/会话键
  * @param {string} [uid] 好感度主体（QQ 号或游戏ID）；留空则不记录好感度（如网页试用）
- * @param {object} [o]  { images, notify, sendVoice }：本条消息的图片段、"给用户发中间消息"的回调，以及"发一条语音"的回调
+ * @param {object} [o]  { images, notify, sendVoice, sendSegments, sendForward, sendCross, notifyOwnerCb }：
+ *                      本条消息的图片段、"给用户发中间消息"、发语音、发富媒体段、合并转发、跨会话带话、私聊主人的回调
  */
-function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = null, sendImage = null, sendSegments = null, sendForward = null, notifyOwnerCb = null, groupId = '', ownSaid = null, noteSaid = null } = {}) {
+function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = null, sendImage = null, sendSegments = null, sendForward = null, sendCross = null, notifyOwnerCb = null, groupId = '', ownSaid = null, noteSaid = null } = {}) {
     // AI 中途自己发出去的内容（唱歌、图片、旁白）：进 ownSaid 队列供 agent 回灌给模型，
     // 同时交给 noteSaid 记进记忆——让它下一轮也"知道自己发过什么"。
     const markSent = (text) => {
@@ -1215,6 +1255,13 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
             await sendForward(entries);
             markSent(`（发了一条合并转发聊天记录，共 ${entries.length} 条）`);
             return `已发送合并转发（${entries.length} 条）到当前会话，不用在正文里再贴一遍内容。`;
+        },
+        // 跨会话带话：给别的人 / 群发一条纯文本（发不发由模型判断，来意不当可以拒绝）
+        sendTo: async ({ target, message } = {}) => {
+            const t = String(message || '').trim();
+            if (!t) return '要带的内容为空。';
+            if (!sendCross) return '当前场景不能给别人发消息（只有 QQ 聊天里可以）。';
+            return sendCross({ target, message: t });
         },
         notifyOwner: async (message) => {
             const t = String(message || '').trim();
@@ -4267,6 +4314,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
                 },
                 // AI 合并转发：群聊走 send_group_forward_msg，私聊走 send_private_forward_msg
                 sendForward: async (entries) => sendForwardCard(first.event, entries),
+                // AI 跨会话带话（给别的 QQ / 群发一句纯文本，由模型判断该不该发）
+                sendCross: (o) => crossSendTo(first.event, prepared[0].memKey, o),
                 // AI 主动私聊主人（询问/请示/提醒）
                 notifyOwnerCb: (msg) => notifyOwner(msg),
             }),

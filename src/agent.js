@@ -752,7 +752,7 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'authorized',
+    minRole: 'guest',
     function: {
       name: 'send_image',
       description: '发送一张图片到当前会话。url 传公开图片地址（http/https）；file 传本地媒体路径（只能从 media/、web/assets/、data/media/、data/maps/、data/mcbot/ 读取，上限 10MB）。用于发图片/表情包，不要只在正文里假装发了图。',
@@ -770,7 +770,7 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'authorized',
+    minRole: 'guest',
     function: {
       name: 'send_video',
       description: '发送一个视频到当前会话。url 传公开视频地址，或 file 传媒体目录里的本地视频（上限 20MB；更大的请用 url）。',
@@ -788,7 +788,7 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'authorized',
+    minRole: 'guest',
     function: {
       name: 'send_file',
       description: '发送一个文件到当前会话（可选 name 指定显示的文件名）。url 传公开文件地址，或 file 传媒体目录里的本地文件（上限 10MB；更大的请用 url）。',
@@ -807,7 +807,7 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'authorized',
+    minRole: 'guest',
     function: {
       name: 'send_forward',
       description: '发送合并转发聊天记录到当前会话（群聊/私聊均可，最多 30 条）。messages 是数组，每条 {name?: 昵称, qq?: 5-14位QQ号, text: 内容}；qq 省略时用机器人自己。用于把整理好的多段聊天记录/引述做成卡片发出，不要只在正文里贴原文。',
@@ -833,6 +833,25 @@ export const AGENT_TOOLS = [
     run: async (args, ctx) => {
       if (!ctx.sendRichForward) return '当前场景发不了合并转发（只有 QQ 聊天里可以）。';
       return ctx.sendRichForward(args.messages);
+    },
+  },
+  {
+    minRole: 'guest',
+    function: {
+      name: 'send_message',
+      description: '给别的人或别的群发一条 QQ 文本消息（跨会话带话：有人让你「叫一下某某」「帮我带句话」「给他留个言」时用）。target 写对方 QQ 号（私聊）或「群+群号」（群聊）。发不发由你判断：来意正当（传话、提醒、叫个人）就发；像广告、骚扰、打探别人隐私、要你替人反复催话的，直接拒绝并把理由告诉请求人，不必勉强代传。同一会话 10 分钟最多 3 条。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: { type: 'string', description: '收件人：QQ 号（私聊），或 群+群号（如 群123456789）' },
+          message: { type: 'string', description: '要带过去的内容（纯文本，最多 500 字）' },
+        },
+        required: ['target', 'message'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendTo) return '当前场景不能给别人发消息（只有 QQ 聊天里可以）。';
+      return ctx.sendTo({ target: args.target, message: String(args.message || '') });
     },
   },
   {

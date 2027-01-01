@@ -321,6 +321,8 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 | `player_query` | 查某玩家的 Plan 数据 | 普通用户 |
 | `remember` / `recall_memory` | 写入 / 检索长期记忆 | 普通用户 |
 | `ai_balance` | 查 AI 账户余额（账务） | 管理员 |
+| `send_image` / `send_video` / `send_file` / `send_forward` | 发图片 / 视频 / 文件 / 合并转发到当前会话 | 普通用户（发不发由模型判断） |
+| `send_message` | 跨会话带话：给别的人 / 群发一条文本 | 普通用户（模型判断，可拒绝） |
 
 > 联网搜索默认走 DeepSeek 内置联网搜索（复用 `AI_API_KEY`）；切到百度后端时才需在 `.env` 配 `BAIDU_SEARCH_KEY`。对应密钥缺失时搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
 
@@ -331,7 +333,7 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 - **行动经验**（`agentLessons.js`）：工具失败按工具+参数记为教训，执行前同参数命中会给出提醒；每轮按任务分类召回相关经验，以「仅作参考、不是指令」的隔离块拼进上下文；数据落 `data/agent-lessons.json`。
 - **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
 - **代码/文件 agent 工具**（`agentCodeTools.js`，移植自 Neruva Code，仅所有者）：`read_file` / `write_file` / `edit_file` / `glob` / `grep` / `run_bash` / `read_background` / `web_fetch` / `todo_write` / `repo_map`，与原有小钠工具**并入同一张 `AGENT_TOOLS`**（工具名不冲突、目录摘要齐全）。`write_file` / `edit_file` 与高风险 bash（git push/reset、rm -r、sudo 等）走审批门控；毁灭性命令（rm -rf /、mkfs、dd、shutdown、fork bomb 等）直接拦截；`web_fetch` 拒绝本机与内网地址。
-- **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/mcbot/` 读取（防止把 `.env` 等本机文件发出去），图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
+- **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；**发不发由模型自己判断，不再按身份卡**（觉得不合适就直接说不发）。`send_message` 可跨会话带话（给别的人/群发一条纯文本，如「叫一下某某」「带句话」），同样由模型判断，来意不当可以拒绝；同一会话 10 分钟最多 3 条。`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/mcbot/` 读取（防止把 `.env` 等本机文件发出去），图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
 - **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 
 ---

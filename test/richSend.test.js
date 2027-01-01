@@ -82,27 +82,28 @@ describe('富媒体 / 主动消息工具注册与权限', () => {
   it('工具已注册、不重名且有摘要', () => {
     const all = AGENT_TOOLS.map((t) => t.function.name);
     expect(new Set(all).size).toBe(all.length);
-    for (const n of ['send_face', 'send_image', 'send_video', 'send_file', 'send_forward', 'notify_owner']) {
+    for (const n of ['send_face', 'send_image', 'send_video', 'send_file', 'send_forward', 'send_message', 'notify_owner']) {
       expect(all).toContain(n);
       expect(typeof TOOL_SUMMARIES[n]).toBe('string');
     }
   });
 
-  it('权限分层：访客只能发表情，授权用户可发媒体/转发，管理员可主动私聊主人', () => {
-    expect(names('guest')).toContain('send_face');
-    expect(names('guest')).not.toContain('send_image');
-    expect(names('guest')).not.toContain('send_forward');
-    expect(names('guest')).not.toContain('notify_owner');
+  it('富媒体与跨会话带话不按身份卡：访客也能发，只有主动私聊主人要管理员', () => {
+    const guest = names('guest');
+    for (const n of ['send_face', 'send_image', 'send_video', 'send_file', 'send_forward', 'send_message']) {
+      expect(guest).toContain(n);
+    }
+    expect(guest).not.toContain('notify_owner');
 
     const auth = names('authorized');
-    for (const n of ['send_image', 'send_video', 'send_file', 'send_forward']) expect(auth).toContain(n);
+    for (const n of ['send_image', 'send_video', 'send_file', 'send_forward', 'send_message']) expect(auth).toContain(n);
     expect(auth).not.toContain('notify_owner');
 
     expect(names('admin')).toContain('notify_owner');
     expect(names('owner')).toContain('notify_owner');
   });
 
-  it('工具委托到 ctx：表情/图片/视频/文件/合并转发/通知主人', async () => {
+  it('工具委托到 ctx：表情/图片/视频/文件/合并转发/跨会话带话/通知主人', async () => {
     const pick = (n) => AGENT_TOOLS.find((t) => t.function.name === n);
     const got = [];
     const ctx = {
@@ -111,6 +112,7 @@ describe('富媒体 / 主动消息工具注册与权限', () => {
       sendRichVideo: async (o) => { got.push(['video', o]); return 'ok-video'; },
       sendRichFile: async (o) => { got.push(['file', o]); return 'ok-file'; },
       sendRichForward: async (m) => { got.push(['forward', m]); return 'ok-forward'; },
+      sendTo: async (o) => { got.push(['cross', o]); return 'ok-cross'; },
       notifyOwner: async (m) => { got.push(['owner', m]); return 'ok-owner'; },
     };
     expect(await pick('send_face').run({ id: 14 }, ctx)).toBe('ok-face');
@@ -118,23 +120,28 @@ describe('富媒体 / 主动消息工具注册与权限', () => {
     expect(await pick('send_video').run({ url: 'https://example.com/a.mp4' }, ctx)).toBe('ok-video');
     expect(await pick('send_file').run({ url: 'https://example.com/a.txt', name: 'a.txt' }, ctx)).toBe('ok-file');
     expect(await pick('send_forward').run({ messages: [{ name: 'a', text: 'hi' }] }, ctx)).toBe('ok-forward');
+    expect(await pick('send_message').run({ target: '123456789', message: '在吗' }, ctx)).toBe('ok-cross');
     expect(await pick('notify_owner').run({ message: '请示一下' }, ctx)).toBe('ok-owner');
-    expect(got.map((x) => x[0])).toEqual(['face', 'image', 'video', 'file', 'forward', 'owner']);
+    expect(got.map((x) => x[0])).toEqual(['face', 'image', 'video', 'file', 'forward', 'cross', 'owner']);
+    expect(got[5][1]).toEqual({ target: '123456789', message: '在吗' });
     // 没有对应回调时给出明确提示而不是抛错
     expect(await pick('send_image').run({ url: 'https://example.com/a.png' }, {})).toContain('发不了图片');
+    expect(await pick('send_message').run({ target: '123456789', message: 'x' }, {})).toContain('不能给别人发消息');
     expect(await pick('notify_owner').run({ message: 'x' }, {})).toContain('不能给主人发主动消息');
   });
 
-  it('提示词按身份列出富媒体工具，且访客看不到受限工具', () => {
+  it('提示词里写明「发不发由你判断」与跨会话可拒绝，访客也能看到媒体工具', () => {
     const owner = buildToolPrompt({ role: 'owner' });
-    for (const n of ['send_face', 'send_image', 'send_video', 'send_file', 'send_forward', 'notify_owner']) {
+    for (const n of ['send_face', 'send_image', 'send_video', 'send_file', 'send_forward', 'send_message', 'notify_owner']) {
       expect(owner).toContain(n);
     }
     expect(owner).toContain('必须调用对应的发送工具');
+    expect(owner).toContain('发不发由你判断');
+    expect(owner).toContain('可以直接拒绝');
     const guest = buildToolPrompt({ role: 'guest' });
     expect(guest).toContain('send_face');
-    expect(guest).not.toContain('send_image');
-    expect(guest).not.toContain('send_forward');
+    expect(guest).toContain('send_image');
+    expect(guest).toContain('send_message');
     expect(guest).not.toContain('notify_owner');
   });
 });

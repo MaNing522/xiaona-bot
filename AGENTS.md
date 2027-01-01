@@ -165,6 +165,7 @@ cd c:\QQBot; .\restart.bat
 - **Plan 可用性（mod ≥ 2.8.0）**：`PlanAvailability` 先看 mod 是否装了 `plan`/`planfabric`，没装则探活 `{plan.url}/v1/server`（**任何 HTTP 响应都算在线**，只有连不上/超时才判不可用；结果缓存 60 秒）。`/bridge/status` 新增 `plan: { available, modLoaded, reason }`；不可用时 `/bridge/player` 直接返回错误，不再转发到 Plan。
   - bot 侧：`mcbridge.js` 缓存最近一次 status（`planAvailableFrom` / `isPlanAvailable` / `getBridgeCaps`，SSE `hello` 时刷新、换桥配置时清空）；`agent.js` 给 `player_query` 标 `requires: 'plan'`，`toolsForRole(role, { plan })` 过滤；`index.js` 的 `aiReply` / `player_query` / `#查询` 都先判一次。
   - **旧版 mod 的 status 没有 `plan` 字段 → 按"可用"处理**，保持升级前行为。网页「绑定」页的 `/api/bindings` 返回 `gameBansProvider` / `gameBansError`，读取失败会显示真实原因而不是"暂无封禁"。
+- **富媒体 / 跨会话消息交给模型判断（2026-12）**：`send_image` / `send_video` / `send_file` / `send_forward` 的 `minRole` 从 `authorized` 降到 `guest`——**发不发由模型自己判断**（提示词写「发不发由你判断……不想发就直接说明」），不再靠身份卡；`send_face` 本来就是 guest。新增 `send_message`（`src/crossSend.js` + `index.js` 的 `crossSendTo` + `buildAgentCtx().sendTo`）做**跨会话带话**：别人让它「叫一下某某」「带句话」「留个言」时，模型可给别的 QQ（写号码）或群（写「群+群号」）发一条纯文本；**来意不当可以拒绝**（广告、骚扰、打探隐私、替人反复催话）。约束：只发纯文本（不走媒体段，防止 @全体 或刷图）、单条 500 字、同一会话 10 分钟最多 3 条（`allowCrossSend`，内存 `Map`，重启清零）；只有 QQ 聊天场景注入了 `sendCross`，戳一戳 / 游戏内 / 网页试用调用会回「当前场景不能给别人发消息」。`notify_owner` 仍是管理员及以上。
 
 ## 7. 变更前请验证
 
