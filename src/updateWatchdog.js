@@ -180,12 +180,18 @@ async function main() {
 
   let cfg = null;
   try { cfg = fs.readFileSync(path.join(ROOT, 'config.json')); } catch { /* 没配置就算了 */ }
+  // prompt.txt 不入库（本地/服务器各自维护），回滚也不能把它覆盖掉
+  let prompt = null;
+  try { prompt = fs.readFileSync(path.join(ROOT, 'prompt.txt')); } catch { /* 本地没有就算了 */ }
   if (git(['reset', '--hard', oldHead]) === null) {
     writeFailed('回滚失败：git reset 出错');
     return;
   }
   if (cfg) {
     try { fs.writeFileSync(path.join(ROOT, 'config.json'), cfg); } catch { /* 恢复配置失败不阻塞重启 */ }
+  }
+  if (prompt) {
+    try { fs.writeFileSync(path.join(ROOT, 'prompt.txt'), prompt); } catch { /* 恢复失败不阻塞重启 */ }
   }
   writeFailed(`新版本 ${newHead} 启动失败，已回滚到 ${oldHead}`);
 

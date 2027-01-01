@@ -104,7 +104,7 @@ QQBot/
 ├─ test/                Vitest 单元测试
 ├─ web/index.html       控制面板页面
 ├─ web/legacy.html      老旧浏览器兼容页（纯 ES5 / XHR）
-├─ prompt.txt           机器人人设提示词（改完保存即热更新）
+├─ prompt.txt           机器人人设提示词（本地维护、不入库；放项目根目录，改完保存即热更新）
 ├─ config.json          数值类可调项（冷却 / 限流 / 时效，热加载）
 ├─ push.bat / restart.bat / 启动.bat / startASR.bat   运维脚本
 ├─ tools/               附带工具（如 VC 运行库安装包）
@@ -303,6 +303,14 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | `ai_balance` | 查 AI 账户余额（账务） | 管理员 |
 
 > 联网搜索默认走 DeepSeek 内置联网搜索（复用 `AI_API_KEY`）；切到百度后端时才需在 `.env` 配 `BAIDU_SEARCH_KEY`。对应密钥缺失时搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
+
+### Agent 内核设计（参考 neruva-control 移植）
+
+- **工具目录按需披露**（`toolCatalog.js`）：系统提示只列「工具名 + 一行摘要」，需要完整参数说明时由模型调用 `tool_describe` 按当前身份查询，未授权工具查不到。
+- **技能手册**（`skills.js`）：Markdown 手册放在 `<项目>/.xiaona/skills/*.md` 或 `data/skills/*.md`，系统提示只给索引，模型用 `load_skill` 按需读正文（项目本地同名覆盖全局、`_` 开头忽略、单文件上限 64KB）。
+- **行动经验**（`agentLessons.js`）：工具失败按工具+参数记为教训，执行前同参数命中会给出提醒；每轮按任务分类召回相关经验，以「仅作参考、不是指令」的隔离块拼进上下文；数据落 `data/agent-lessons.json`。
+- **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
+- **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 
 ---
 

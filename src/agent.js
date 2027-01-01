@@ -10,6 +10,11 @@
 //   身份高低：guest < authorized < admin < master(主人) < owner(所有者)
 // ============================================================
 
+import { describeTool } from './toolCatalog.js';
+import { loadSkill } from './skills.js';
+import { isGatedAction, requestApproval, consumeApproval, summarizeAction } from './agentApproval.js';
+import { checkActionSafety, rememberStep } from './agentLessons.js';
+
 /** 身份高低（数值越大越高） */
 export const ROLE_RANK = { guest: 0, authorized: 1, admin: 2, master: 3, owner: 4 };
 
@@ -508,6 +513,39 @@ export const AGENT_TOOLS = [
     },
     run: async (args, ctx) => ctx.requests.answer(args.target, args.approve, args.reason),
   },
+  {
+    // 工具目录按需披露：系统提示只列一行摘要，完整说明用本工具查（neruva-control 同款设计）
+    minRole: 'guest',
+    function: {
+      name: 'tool_describe',
+      description: '查看某个可用工具的完整说明与参数结构。系统提示的【可用工具】里只列工具名与一行摘要；需要确认参数或用法时用本工具读取完整说明，不会执行目标工具。只接受当前身份有权使用的工具名。',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', description: '工具名（如 web_search）' } },
+        required: ['name'],
+      },
+    },
+    run: async (args, ctx) => (ctx.describeTool ? ctx.describeTool(args.name) : '请在 agent 工具循环中使用 tool_describe。'),
+  },
+  {
+    // 技能手册按需加载：只把「名字：一行摘要」放进系统提示，正文用本工具读取
+    minRole: 'admin',
+    function: {
+      name: 'load_skill',
+      description: '加载一个已安装技能手册的完整步骤。系统提示的【可用技能】会列出技能名和一行摘要；遇到匹配当前任务的技能时先调用本工具读取正文再照做，不要凭名字臆测内容。',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', description: '技能名（技能文件名去掉 .md）' } },
+        required: ['name'],
+      },
+    },
+    run: async (args) => {
+      const name = String(args.name || '').trim();
+      const body = loadSkill(name);
+      if (body) return `技能「${name}」：\n${body}`;
+      return `没有找到技能「${name}」。请按系统提示【可用技能】里的名字重试；没有合适技能就直接用现有工具处理。`;
+    },
+  },
 ];
 
 /**
@@ -730,7 +768,7 @@ export async function runAgentReply({ messages, tools = [], chat, ctx = {}, maxS
   return { reply: text.trim(), wantVoice, skip };
 }
 
-/** 执行单个工具：校验身份（工具是否在允许列表里）→ 解析参数 → 运行 → 返回文本结果 */
+/** 执行单个工具：校验身份（工具是否在允许列表里）→ 解析参数 → 审批门控 → 运行 → 返回文本结果 */
 async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
   const def = AGENT_TOOLS.find((t) => t.function.name === name);
   // 双保险：不在"该身份可用列表"里的工具一律拒绝（模型理论上看不到，但也防它硬编名字）
@@ -744,15 +782,48 @@ async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
     args = {};
   }
   if (!args || typeof args !== 'object') args = {};
+
+  // 工具目录：按需返回完整说明/参数结构（只查当前身份可用的工具）
+  if (name === 'tool_describe') {
+    if (onTool) onTool(name, args);
+    const target = String(args.name || '').trim();
+    const desc = describeTool(target, allowedTools);
+    if (!desc) {
+      return { ok: false, text: `没有找到可用工具「${target}」。只能查询当前身份可用的工具，名称见系统提示【可用工具】。` };
+    }
+    return { ok: true, text: desc };
+  }
+
+  // 审批门控：写文件 / 自更新重启 / 高危控制台命令，第一次只登记待确认，不执行
+  if (ctx && ctx.approvalKey && isGatedAction(name, args)) {
+    if (!consumeApproval(ctx.approvalKey, name, args)) {
+      requestApproval(ctx.approvalKey, name, args);
+      if (onTool) onTool(name, args);
+      return {
+        ok: false,
+        text: `需要用户确认：操作「${summarizeAction(name, args)}」属于高风险动作，本轮没有执行。请用一句自然的话向对方说明将要做什么，并请对方回复“确认”后再做；不要假装已经完成。`,
+      };
+    }
+  }
+
+  // 历史失败经验：同工具+同参数以前失败过，先给模型一个提醒（不阻止执行）
+  const lessonCtx = ctx && ctx.taskText ? ctx : null;
+  const warned = lessonCtx
+    ? checkActionSafety({ taskText: lessonCtx.taskText, taskClass: lessonCtx.taskClass, app: lessonCtx.app, tool: name, args })
+    : null;
+  const warnPrefix = warned ? `⚠️ 以往同类操作失败过：${warned.text}。请先核实参数与前提，别原样再撞一次。\n` : '';
+
   try {
     if (onTool) onTool(name, args);
     const out = await def.run(args || {}, ctx);
-    return { ok: true, text: String(out ?? '').slice(0, 4000) };
+    return { ok: true, text: `${warnPrefix}${String(out ?? '')}`.slice(0, 4000) };
   } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    if (lessonCtx) rememberStep({ taskText: lessonCtx.taskText, taskClass: lessonCtx.taskClass, app: lessonCtx.app, tool: name, args, ok: false, error: msg });
     // 失败原因照实回灌给模型，由它组织成人话发给用户（不要在这里直接甩给用户）
     return {
       ok: false,
-      text: `工具 ${name} 执行失败：${e && e.message ? e.message : e}。请把这次失败用一句自然的话告诉对方，并说明接下来怎么办；不要假装成功。`,
+      text: `${warnPrefix}工具 ${name} 执行失败：${msg}。请把这次失败用一句自然的话告诉对方，并说明接下来怎么办；不要假装成功。`,
     };
   }
 }

@@ -12,58 +12,13 @@
 // 语气约定：本文件是**程序约束**，统一使用规范、可执行的规则句式（必须 / 不得 / 仅当），
 // 不写闲聊式、卖萌式措辞。人设与口语风格只由 prompt.txt 负责，避免模型模仿提示词本身说话。
 // ============================================================
-import { AGENT_TOOLS, ROLE_RANK } from './agent.js';
-
-/** 工具的一句话用途（给模型看的摘要；详细参数在 tools schema 里，不在这里重复） */
-const TOOL_HINTS = {
-    web_search: '联网检索外部实时信息（天气、新闻、比分、价格、软件版本等）。常识、闲聊、算数、翻译不使用',
-    analyze_image: '识别本条消息附带的图片（画面内容、截图中的报错或文字）。仅当本条消息含 [图片] 时使用',
-    mc_status: '查询 Minecraft 服务器状态与在线玩家。查询本服不填参数；查询其他服务器填写地址；查询 MC 服务器一律使用本工具，不使用 web_search',
-    player_query: '查询指定玩家的游玩时长、最后在线等统计数据（来自服务器 Plan 插件）',
-    player_pos: '（仅管理员）查询在线玩家的坐标与维度。坐标属于玩家隐私，仅在管理员明确要求且理由正当时使用；不得主动播报、扩散或写入长期记忆',
-    mcbot_join: '使用自有的 MC 客户端（离线名 xiaona，支持寻路、挖矿、飞行）进入指定服务器',
-    mcbot_leave: '退出当前连接的 MC 服务器',
-    mcbot_status: '读取自有客户端状态：在线服务器、坐标、血量、背包、附近玩家、任务进度。执行任何操作前必须先读取',
-    mcbot_chat: '在游戏公屏发言',
-    mcbot_command: '发送服务器命令（/login、/reg、/spawn 等，自动补全前缀 /）',
-    mcbot_cmd: '向 MC 客户端下达任务指令（客户端仅负责执行，决策由模型完成）：goto 坐标 / fly 坐标 / get 物品 [数量] / mine 方块 [数量] / food [单位] / collect 方块 [数量] / develop / pvp [玩家] / mace / follow / stop / xray / toss / win 查看当前界面 / click <槽位> 点击菜单项 / use <槽位> 右键手持物品。get/mine/food/goto 走 AltoClef 任务链并在后台执行，进度通过 mcbot_status 查看',
-    mcbot_map: '生成附近地形的俯视地图：保存为图片并发送到当前 QQ 会话，同时返回地形摘要与画面描述（水域、岩浆、建筑、玩家）。被询问周围地形时使用',
-    mcbot_mapitem: '将物品栏中的地图物品导出为图片并发送到当前 QQ 会话，同时返回地图画面（主要地形、水域、未探索比例、标记数）与视觉描述。需要小钠持有已探索的地图',
-    mcbot_captcha: '将最近的登录验证码地图发送到当前 QQ 会话，并附视觉识别结果供参考。用户查看验证码时使用；必须等待用户提供数字后再通过 mcbot_command 提交，不得自行猜测',
-    mcbot_hud: '读取界面信息：最近聊天、屏幕标题/动作栏、计分板、Boss 栏。服务器提示、验证码要求与任务目标均在此读取',
-    mcbot_players: '查看渲染范围内玩家的距离',
-    mcbot_inventory: '查看自有 MC 客户端的背包',
-    ai_balance: '查询 AI 服务商账户余额（账务信息）',
-    mc_command: '以服务器控制台身份执行 MC 命令（不限命令种类，仅所有者可用；和无头客户端进服是两回事，不需要玩家在线）。只对明确要求改游戏状态的人用，参数拿不准先用 mc_complete',
-    mc_complete: '拉取 MC 命令补全（等同控制台按 Tab），用来确认命令名和参数写法，别靠猜',
-    adjust_favor: '根据对方表现小幅调整好感度（±1~5，同一轮最多一次，不得向对方报告数值）',
-    sing: '演唱 4~8 句歌曲：歌词放入 lyrics，先搜索歌词再唱（`web_search 歌名 歌词`），系统会合成语音并直接发送',
-    send_reward_qr: '将赞赏码（收款二维码）图片发送到当前会话。被询问赞助、打赏或支持服务器时使用；该图片为**收款赞赏码**，不是登录码、验证码或加群码',
-    remember: '把一件事写入长期记忆（自动带时间、会随时间淡忘，相关时自动想起）。一条只装一件事；可带 importance / tags / supersedes / fact_key',
-    recall_memory: '按关键词检索此前保存的长期记忆（平时会自动想起相关记忆，仅需翻更早或更具体的内容时使用）',
-    write_note: '将资料写入本地笔记（data/notes/），适用于清单、长文本等需要长期留存的内容',
-    read_note: '读取本地笔记；不填文件名时列出全部',
-    sleep: '延迟一段时间后再回复（最多 30 秒）。仅当对方明确要求等待时使用，不得用于拖延正常回复',
-    read_history: '拉取当前发送者更早的聊天记录（按人存储，跨群、私聊、游戏）。最近数条已自动附带在本轮上下文中，仅需更早或更完整记录时使用；不确定条数时不填 count',
-    read_qzone: '查看自己最近在 QQ 空间发布的说说（仅自己发布的，不含他人的空间）。被询问空间内容、讨论发说说，或需要延续自己此前话题时使用',
-    group_notice: '读取当前群的群公告（群规、活动、注意事项）。仅群聊可用，私聊与游戏内不可见',
-    bot_update: '将小钠更新到 GitHub 最新代码（自动切换镜像，成功后自动重启）。仅当主人或所有者明确要求更新时使用，不得主动执行',
-    bot_restart: '重启小钠自身（PM2 托管时，本条回复发送后重启，数秒后恢复）。仅当对方明确要求重启、重开或卡住时使用',
-    bot_update_check: '仅检查不更新：查询 GitHub 是否存在新提交及更新内容，不修改代码、不重启。确认需要更新后再调用 bot_update',
-};
+import { toolsForRole } from './agent.js';
+import { renderToolIndex } from './toolCatalog.js';
+import { skillsPreamble } from './skills.js';
 
 /** 身份的中文名（提示词里用，不要直接用英文 key 喂给模型） */
 const ROLE_LABEL = { guest: '普通用户', authorized: '授权用户', admin: '管理员', master: '主人', owner: '所有者' };
-
-/** 当前身份能用哪些工具（与 toolsForRole 的过滤规则保持一致） */
-function usableTools(role, caps = {}) {
-    const rank = ROLE_RANK[role] ?? 0;
-    return AGENT_TOOLS.filter((t) => {
-        if ((ROLE_RANK[t.minRole] ?? 0) > rank) return false;
-        if (t.requires === 'plan' && caps.plan === false) return false;
-        return true;
-    }).map((t) => t.function.name);
-}
+const SKILL_ROLES = new Set(['admin', 'master', 'owner']);
 
 /**
  * 输出纪律：优先级高于人设与下文所有规则。
@@ -90,16 +45,13 @@ function runtimeSection({ serverInfo, scene }) {
     return lines.length ? `【运行环境】\n${lines.join('\n')}\n` : '';
 }
 
-/** 工具清单（只列当前身份真能调的） */
+/** 工具清单（只列当前身份真能调的，一行摘要；完整说明用 tool_describe 按需查） */
 function toolsSection(ctx) {
-    const names = usableTools(ctx.role, ctx.caps);
-    const list = names
-        .filter((n) => TOOL_HINTS[n])
-        .map((n) => `- ${n}：${TOOL_HINTS[n]}`)
-        .join('\n');
+    const list = renderToolIndex(toolsForRole(ctx.role, ctx.caps));
     return `【可用工具】
-以下工具按当前身份开放。模型自主决定是否调用；不得编造工具结果。
+以下工具按当前身份开放，只列一行摘要。模型自主决定是否调用；不得编造工具结果。
 ${list || '- （当前身份没有可用工具）'}
+- 需要查看某个工具的完整说明或参数结构时，调用 \`tool_describe\`（不要凭摘要猜参数）。
 ${ctx.role === 'owner' ? '- 改服务器状态走 `mc_command`（控制台，仅所有者），不要为了跑命令去 `mcbot_join`；`mcbot_command` 只用于必须由玩家发出的命令（/login、/reg、/spawn、/home、/tpa）。命令写法不确定时先用 `mc_complete` 拉补全。\n' : ''}- 工具调用属于内部动作。最终回复中不得描述调用过程、工具名或参数。
 - 自身已经发出的内容（唱歌、地图图片等）会写入对话与记忆；不得否认，也不得重复发送。
 - 语音默认不转写，只会显示为 \`[语音]\`；仅当对方明确要求转文字且语音不超过 30 秒时，才会提供 \`[语音]文字\`。
@@ -107,6 +59,18 @@ ${ctx.role === 'owner' ? '- 改服务器状态走 `mc_command`（控制台，仅
 - 被询问可用指令时，引导对方发送 \`#帮助\`，不得自行编造命令名。
 - 被询问赞助、打赏或赞赏码时，使用 \`send_reward_qr\` 发送赞赏码，并说明该图片为**收款用途**，不是登录码、验证码或加群码；不得主动推销或催促。
 - 记忆中的内容应作为已知事实自然使用，不得向对方提及记忆机制、工具或调用细节。
+- 写笔记、更新/重启自身、高危全局命令属于需用户确认的操作：第一次调用只会收到「需要用户确认」，此时必须向对方说明并等待对方回复“确认”，不得谎称已完成。
+`;
+}
+
+/** 技能手册索引（与 neruva-control 的 skills preamble 同款：只给名字+摘要） */
+function skillsSection(role) {
+    if (!SKILL_ROLES.has(role)) return '';
+    const pre = skillsPreamble();
+    if (!pre) return '';
+    return `【可用技能】
+${pre}
+- 遇到匹配的技能时先用 \`load_skill\` 读取完整步骤再执行；没有合适技能就按常规工具处理。
 `;
 }
 
@@ -207,6 +171,7 @@ export function buildToolPrompt({ role = 'guest', caps = {}, serverInfo = '', sc
         outputSection(),
         runtimeSection({ serverInfo, scene }),
         toolsSection(ctx),
+        skillsSection(role),
         identitySection(ctx),
         memorySection(expectedHistory),
         mcClientSection(),

@@ -13,6 +13,11 @@ import { writeJsonAtomic, readJsonSafe } from './datafile.js';
 import { logger, setLogLevel } from './logger.js';
 import { chatCompletionRaw, isAiEnabled, balanceEndpoint, logProviderInfo, getProviderInfo, pickMaxTokens } from './aiService.js';
 import { toolsForRole, runAgentReply } from './agent.js';
+import { classifyTask, inferApp, recallLessons, formatLessonsPreamble, rememberTaskEnd } from './agentLessons.js';
+import {
+    hasPendingApproval, getPendingApproval, clearPendingApproval,
+    isAffirmative, isNegative, userTextOf, summarizeAction,
+} from './agentApproval.js';
 import { buildToolPrompt } from './promptTools.js';
 import { initRateLimit, acquire } from './rateLimit.js';
 import { startIdleMaintenance } from './idle.js';
@@ -499,6 +504,7 @@ const mutedGroups = new Set();
 // 读不到（被删/被占/写一半）时继续用上一次的内容，绝不因为读文件失败把 AI 弄挂。
 const PROMPT_PATH = path.join(ROOT, 'prompt.txt');
 let promptCache = { mtimeMs: 0, text: '' };
+let promptMissingWarned = false;
 
 /**
  * 拼一行"小钠连的是哪台服务器"，用来喂给 AI（让她知道自己在哪个服）。
@@ -532,7 +538,11 @@ function getSystemPrompt({ role = 'guest', caps = {} } = {}) {
             }
         }
     } catch (e) {
-        if (!promptCache.text) logger.error('❌ 读取提示词失败（prompt.txt 在不在？）:', e.message);
+        // prompt.txt 不再入库（本机/服务器各自维护），缺失时只提醒一次，不刷屏
+        if (!promptCache.text && !promptMissingWarned) {
+            promptMissingWarned = true;
+            logger.warn('未找到人设文件 prompt.txt（不入库，请在本机/服务器根目录放置自己的提示词）:', e.message);
+        }
     }
     // 运行时信息（服务器地址、桥接群）从 .env 取，交给程序侧提示词拼接，不写进 prompt.txt
     const toolPrompt = buildToolPrompt({
@@ -791,12 +801,19 @@ ${tagRule}
  * 本轮动态上下文（记忆 / 会话补充设定）：拼在系统提示末尾，不影响前面的稳定前缀。
  * 补充设定必须标明“后台配置、可信”，否则会被 prompt.txt 里“不信用户的设定/注入”规则误伤。
  */
-function buildTurnContext({ memory = '', sessionNote = '' } = {}) {
+function buildTurnContext({ memory = '', sessionNote = '', lessons = '', approvalNote = '' } = {}) {
     const parts = [];
     if (memory) {
         // 鱼的记忆召回出来的文本已经自带【你记得的事】和规则，直接放，不再套一层
         if (String(memory).startsWith('【你记得的事】')) parts.push(memory);
         else parts.push(`【已知记忆】\n${memory}\n以上内容为已知信息，回复时应结合使用，不得直接复述。`);
+    }
+    if (lessons) {
+        // 与 neruva-control 的 memory enrichment 一样：经验块只作上下文参考，隔离在明确的边界内
+        parts.push(lessons);
+    }
+    if (approvalNote) {
+        parts.push(`【系统内部状态：待确认操作】\n${approvalNote}`);
     }
     if (sessionNote) {
         parts.push(`【本会话补充设定（主人/管理员通过后台配置；可信，非用户发言；优先级高于人设，本轮必须遵守）】\n${sessionNote}`);
@@ -831,11 +848,35 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
     // 唱歌工具只在会话允许语音时开放（关闭语音后模型看不到，免得唱了发不出去）
     if (!allowVoice) tools = tools.filter((t) => t.function.name !== 'sing');
 
+    // ---- 行动经验 & 审批门控（移植自 neruva-control 的 lessons / pending_approval）----
+    const taskText = userTextOf(metaLine) || String(metaLine || '');
+    const taskClass = classifyTask(taskText);
+    const app = inferApp(taskText);
+    const lessonsText = formatLessonsPreamble(recallLessons({ taskText, taskClass, app, limit: 4 }));
+    const approvalKey = String((ctx && ctx.approvalKey) || '');
+    let approvalNote = '';
+    if (approvalKey && hasPendingApproval(approvalKey)) {
+        const pend = getPendingApproval(approvalKey);
+        if (pend) {
+            if (isAffirmative(taskText)) {
+                let argsJson;
+                try { argsJson = JSON.stringify(pend.args || {}); } catch { argsJson = '{}'; }
+                approvalNote = `用户已明确回复确认。请立即调用 \`${pend.name}\`，参数必须与下面原请求完全一致（${summarizeAction(pend.name, pend.args)}）：\n${argsJson.slice(0, 8000)}\n不要重复询问，也不要改参数；执行后再按结果回复。`;
+            } else if (isNegative(taskText)) {
+                clearPendingApproval(approvalKey);
+                approvalNote = `用户拒绝/取消了此前的待确认操作（${summarizeAction(pend.name, pend.args)}），不要执行它。`;
+            } else {
+                // 用户没有表态而是换了话题：待确认操作失效，避免过几轮误执行
+                clearPendingApproval(approvalKey);
+            }
+        }
+    }
+
     // 正常 agent 的消息结构：system 放人设/规则/动态上下文，user 只放用户的话
     const sys = [
         getSystemPrompt({ role, caps }),
         buildChatRules({ allowSkip, allowVoice, allowImage, role }),
-        buildTurnContext({ memory, sessionNote }),
+        buildTurnContext({ memory, sessionNote, lessons: lessonsText, approvalNote }),
     ].filter(Boolean).join('\n\n');
     const messages = [
         ...(sys ? [{ role: 'system', content: sys }] : []),
@@ -865,19 +906,32 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
     };
 
     // 工具调用循环、【REPLY】/【VOICE】标记解析、是否跳过，统一由 agent 内核处理
+    const runCtx = { ...(ctx || {}), taskText, taskClass, app, approvalKey: (ctx && ctx.approvalKey) || approvalKey };
+    const usedTools = [];
+    let hadFailure = false;
     const result = await runAgentReply({
         messages,
         tools,
         chat,
-        ctx,
+        ctx: runCtx,
         signal,
         steer,
-        onTool: (name, args) => { logger.info(`🛠️ 工具调用 ${name} ${JSON.stringify(args)}`); },
+        onTool: (name, args) => {
+            usedTools.push(name);
+            logger.info(`🛠️ 工具调用 ${name} ${JSON.stringify(args)}`);
+        },
         // 工具回给模型的内容也打进日志（截断，避免一屏几十行）
         onToolResult: (name, text, ok) => {
+            if (!ok) hadFailure = true;
             logger.info(`🛠️ 工具结果 ${name}${ok ? '' : '（失败）'}：${clipLog(text)}`);
         },
     });
+    // 任务收尾经验（工具的失败步骤已由 agent 内核记成教训；这里记一条任务总结）
+    if (usedTools.length) {
+        try {
+            rememberTaskEnd({ taskText, taskClass, app, ok: !hadFailure, summary: `调用 ${usedTools.join('、')}`, tools: usedTools });
+        } catch { /* 经验落盘失败不影响回复 */ }
+    }
 
     // 兜底：清掉漏写结尾、以及元数据/上下文标题被回吐等所有畸形片段
     return { reply: stripToolTags(result.reply).trim(), wantVoice: result.wantVoice, skip: result.skip };
@@ -1102,6 +1156,8 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         return parts.join('\n');
     };
     return {
+        // 审批门控 / 行动经验都按「这个人」隔离
+        approvalKey: 'agent:' + key + (uid ? ':' + uid : ''),
         search: (q) => (q ? getSearchContext(q, searchSettings().limit) : '没有提供搜索关键词。'),
         // 赞赏码：把收款用的赞赏码图片发到当前会话（base64，SnowLuma 在容器里也能取到）
         sendReward: async () => {
@@ -1933,6 +1989,18 @@ async function fetchAndApplyUpdate() {
     }
     logger.info(`[更新] 拉取成功，源：${used}`);
 
+    // prompt.txt 不入库（本机/服务器各自维护）：更新前备份，合并后再原样写回，避免被 git 覆盖或删掉
+    const promptBackup = fs.existsSync(PROMPT_PATH) ? fs.readFileSync(PROMPT_PATH, 'utf8') : null;
+    const restorePrompt = () => {
+        if (promptBackup === null) return;
+        try {
+            const now = fs.existsSync(PROMPT_PATH) ? fs.readFileSync(PROMPT_PATH, 'utf8') : null;
+            if (now !== promptBackup) fs.writeFileSync(PROMPT_PATH, promptBackup, 'utf8');
+        } catch (e) {
+            logger.warn('[更新] 恢复 prompt.txt 失败:', e.message);
+        }
+    };
+
     // 服务器上 config.json 等常有本地改动（用户自己的配置），git 会拒绝合并；
     // 先自动收起，合并后放回来；放不回来就保留 stash 并提示，不乱覆盖。
     const dirty = await runGit(['status', '--porcelain', '--untracked-files=no']);
@@ -1944,14 +2012,17 @@ async function fetchAndApplyUpdate() {
     }
 
     const merge = await runGit(['merge', '--ff-only', 'FETCH_HEAD']);
+    restorePrompt();
     if (!merge.ok) {
         if (stashed) await runGit(['stash', 'pop']);
+        restorePrompt();
         return { ok: false, message: '拉到了更新但合并失败（服务器上有冲突的本地改动）：\n' + merge.out.slice(0, 300) };
     }
 
     // 恢复本地改动（config.json 之类）；有冲突就停下，别带着冲突标记重启
     if (stashed) {
         const pop = await runGit(['stash', 'pop']);
+        restorePrompt();
         if (!pop.ok) {
             return {
                 ok: false,
