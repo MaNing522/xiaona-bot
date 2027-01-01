@@ -1,5 +1,5 @@
 // ============================================================
-// screenshot.js - 本机屏幕截图 + 指定网址截图
+// screenshot.js - 头像居中裁剪（#换头像 用；原屏幕/网址截图命令已移除）
 // ============================================================
 import { execFile, execFileSync } from 'child_process';
 import path from 'path';
@@ -8,50 +8,17 @@ import os from 'os';
 
 const IS_WIN = process.platform === 'win32';
 
-// Windows 用 Edge；Linux 服务器用 Chrome / Chromium（装了哪个用哪个）
-const EDGE_CANDIDATES = [
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-];
-const LINUX_BROWSERS = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge'];
-
-/** 找一个能用来做网址截图的浏览器；找不到返回 '' */
-function findBrowser() {
-    if (IS_WIN) return EDGE_CANDIDATES.find((p) => fs.existsSync(p)) || '';
-    for (const name of LINUX_BROWSERS) {
-        try {
-            execFileSync('which', [name], { stdio: 'ignore', timeout: 3000 });
-            return name;
-        } catch { /* 换下一个 */ }
-    }
-    return '';
-}
-
 function run(cmd, args, timeoutMs) {
     return new Promise((resolve, reject) => {
         execFile(cmd, args, { timeout: timeoutMs || 60000, windowsHide: true }, (err, stdout, stderr) => {
             if (err) {
-                err.stderr = String(stderr || '');   // 带上浏览器输出，失败时能看出原因
+                err.stderr = String(stderr || '');   // 带上错误输出，失败时能看出原因
                 reject(err);
             } else {
                 resolve({ stdout, stderr });
             }
         });
     });
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** 等截图文件落盘（浏览器退出时可能还没写完） */
-async function waitFile(p, ms) {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-        try {
-            if (fs.statSync(p).size > 0) return true;
-        } catch { /* 还没生成 */ }
-        await sleep(200);
-    }
-    return false;
 }
 
 // 将 PS 脚本写入临时文件再以 -File 执行（避免 -Command 方式下引号被二次解析破坏）
@@ -65,76 +32,6 @@ function runPs(script, timeoutMs) {
 function uniqueName(dir, ext) {
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     return path.join(dir, `${ts}${ext}`).replace(/\\/g, '/');
-}
-
-// 截取本机主屏幕（DPI 感知 + 超大图等比缩小，避免尺寸错误）
-export async function captureScreen(saveDir) {
-    // 服务器（Linux）一般没有桌面环境：截图必然失败，直接给一句人话，别抛 PowerShell 的报错
-    if (!IS_WIN) throw new Error('当前系统没有可截取的桌面（服务器无桌面环境），请改用 #shot <网址>');
-    const out = uniqueName(path.resolve(saveDir), '.png');
-    const ps = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class DpiHelper { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
-[DpiHelper]::SetProcessDPIAware() | Out-Null
-$out = '${out}'
-$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw '无法获取屏幕尺寸' }
-$bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$max = 2560
-if ($bounds.Width -gt $max -or $bounds.Height -gt $max) {
-  $scale = [Math]::Min($max / $bounds.Width, $max / $bounds.Height)
-  $nw = [int]($bounds.Width * $scale); $nh = [int]($bounds.Height * $scale)
-  $bmp2 = New-Object System.Drawing.Bitmap $nw, $nh
-  $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
-  $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-  $g2.DrawImage($bmp, 0, 0, $nw, $nh)
-  $bmp2.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-  $g2.Dispose(); $bmp2.Dispose()
-} else {
-  $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-}
-$g.Dispose(); $bmp.Dispose()
-`;
-    await runPs(ps);
-    return out;
-}
-
-// 用浏览器无头模式给网址截图
-// Edge 有时候会「正常退出但没写出截图」（比如被转交给已开着的浏览器实例、链接是下载文件、
-// 或者截图还没落盘），所以这里重试两种 headless 参数并等文件出现，失败时带上浏览器输出。
-export async function captureUrl(url, saveDir) {
-    const browser = findBrowser();
-    if (!browser) throw new Error(IS_WIN ? '未找到 Edge，无法进行网址截图'
-        : '未找到 Chrome/Chromium，无法进行网址截图（apt install -y chromium-browser）');
-    const out = uniqueName(path.resolve(saveDir), '.png');
-    fs.rmSync(out, { force: true });
-    const common = [
-        '--disable-gpu', '--no-first-run', '--no-sandbox',
-        '--disable-features=msEdgeFirstRunExperience',
-        '--window-size=1280,800', '--virtual-time-budget=8000',
-        `--screenshot=${out}`, url,
-    ];
-    let lastLog = '';
-    for (const headless of ['--headless=new', '--headless']) {
-        const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'qqbot-edge-'));
-        try {
-            try {
-                const r = await run(browser, [headless, `--user-data-dir=${profile}`, ...common], 60000);
-                lastLog = String((r && r.stderr) || '').trim();
-            } catch (e) {
-                lastLog = String((e && (e.stderr || e.message)) || e).trim();
-            }
-            if (await waitFile(out, 5000)) return out;
-            fs.rmSync(out, { force: true });
-        } finally {
-            try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 临时目录删不掉就算了 */ }
-        }
-    }
-    const tail = lastLog.split(/\r?\n/).filter(Boolean).pop() || '';
-    throw new Error(`浏览器没有生成截图${tail ? `（${tail.slice(0, 120)}）` : '，可能该链接是下载文件或被拦截'}`);
 }
 
 /** 找 ImageMagick 的命令（Linux 上用来裁剪头像；Windows 走 PowerShell） */

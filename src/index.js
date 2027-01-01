@@ -1,6 +1,6 @@
 // ============================================================
 // index.js - 小钠 QQ机器人（真实QQ账号 · SnowLuma OneBot11）
-// AI Agent（工具调用：联网搜索 / MC状态 / 玩家查询 / 余额 / 记忆，按身份开放） + 语音 + 截图指令
+// AI Agent（工具调用：联网搜索 / MC状态 / 玩家查询 / 余额 / 记忆，按身份开放） + 语音
 // ============================================================
 import WebSocket from 'ws';
 import fs from 'fs';
@@ -27,7 +27,7 @@ import { startWebUI, setOwnerNotifier, setTrialChat, setTrialReset, getWebuiPort
 import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverOn, setSendMsg, setTakeoverMode } from './state.js';
 import { handleScheduler, initScheduler } from './scheduler.js';
 import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
-import { captureScreen, captureUrl, cropSquare } from './screenshot.js';
+import { cropSquare } from './screenshot.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
 import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
@@ -2507,17 +2507,6 @@ async function handleCommand(event, text) {
             return sendReply(event, '已清空关于你的记忆。');
         }
 
-        case '/screenshot':
-        case '/截图':
-        case '/截屏':
-            if (!perm.hasPermission(uid)) return sendReply(event, `无权限（未授权）。发送 #申请授权 等待主人审批`);
-            return doScreen(event);
-
-        case '/shot':
-            if (!perm.hasPermission(uid)) return sendReply(event, `无权限（未授权）。发送 #申请授权 等待主人审批`);
-            if (!/^https?:\/\//i.test(arg)) return sendReply(event, '用法：#shot https://example.com');
-            return doShot(event, arg);
-
         // 合成转发：授权用户及以上可用（普通用户先 #申请授权），一次只发一张卡片
         case '/聊天记录': {
             if (r === 'guest') return sendReply(event, '未授权。发送 #申请授权 等待主人审批');
@@ -2945,46 +2934,6 @@ async function doCorrectBalance(event, role, arg) {
         return `【${b.currency || '?'}】累计充值 ${tag}${balanceStr(st.rechargeCents)}　已使用 ${tag}${balanceStr(st.usedBaseCents)}`;
     });
     return sendReply(event, '余额已矫正，之后充值时会在设定值基础上继续累加：\n' + lines.join('\n'));
-}
-
-async function doScreen(event) {
-    const cacheDir = path.join(SAVE_DIR, 'cache');
-    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-    let p = null, sent = false;
-    try {
-        await sendReply(event, '正在截取屏幕…');
-        p = await captureScreen(cacheDir);
-        const st = fs.statSync(p);
-        if (st.size < 1024) throw new Error('截图内容为空（可能屏幕被锁定）');
-        logger.info(`📸 截屏成功: ${p} (${st.size}B)`);
-        await sendReply(event, [segImage(p)]);
-        sent = true;
-        // 延迟 60s 清理：NapCat 可能异步读取本地文件，立即删除会竞态
-        setTimeout(() => fs.unlink(p, () => {}), 60000);
-    } catch (e) {
-        logger.error('📸 截图流程出错:', e); // 完整错误写入终端/日志，便于定位
-        await sendReply(event, `${sent ? '图片发送失败' : '屏幕截图失败'}：${String(e.message).slice(0, 150)}`);
-        if (p) setTimeout(() => fs.unlink(p, () => {}), 3000);
-    }
-}
-
-async function doShot(event, url) {
-    const cacheDir = path.join(SAVE_DIR, 'cache');
-    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-    let p = null, sent = false;
-    try {
-        await sendReply(event, '正在对网址截图…');
-        p = await captureUrl(url, cacheDir);
-        const st = fs.statSync(p);
-        if (st.size < 1024) throw new Error('网页截图内容为空');
-        await sendReply(event, [segImage(p)]);
-        sent = true;
-        setTimeout(() => fs.unlink(p, () => {}), 60000);
-    } catch (e) {
-        logger.error('🌐 网址截图流程出错:', e.message);
-        await sendReply(event, `${sent ? '图片发送失败' : '网址截图失败'}：${String(e.message).slice(0, 150)}`);
-        if (p) setTimeout(() => fs.unlink(p, () => {}), 3000);
-    }
 }
 
 // ---------- 消息事件 ----------
