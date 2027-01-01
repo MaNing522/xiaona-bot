@@ -58,6 +58,24 @@ export const AGENT_TOOLS = [
   {
     minRole: 'guest',
     function: {
+      name: 'capture_url',
+      description: '给一个**公开的 http(s) 网址**截一张网页截图，并发送到当前会话。对方说「截个图」「看看这个网页长什么样」「这个页面报什么错」时用。本机 / 内网地址会被拒绝；如果链接是下载文件、需要登录或一打开就跳转，可能截不出正常页面，失败时如实说明。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '要截图的网址（必须 http:// 或 https://，且是公开地址）' },
+        },
+        required: ['url'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.captureUrl) return '当前场景不能截图（只有 QQ 聊天里可以）。';
+      return ctx.captureUrl({ url: String(args.url || '').trim() });
+    },
+  },
+  {
+    minRole: 'guest',
+    function: {
       name: 'mc_status',
       description: '查询 Minecraft 服务器状态（是否在线 / 版本 / 在线人数 / 玩家列表）。**不填 address** → 查小钠自己连着的那个服；**填 address**（如 play.example.com 或 1.2.3.4:25565）→ 查任意指定的服务器。**查任何 MC 服务器都用本工具（自己的和别人的都是），不要用 web_search。**',
       parameters: {

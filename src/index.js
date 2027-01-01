@@ -27,7 +27,7 @@ import { startWebUI, setOwnerNotifier, setTrialChat, setTrialReset, getWebuiPort
 import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverOn, setSendMsg, setTakeoverMode } from './state.js';
 import { handleScheduler, initScheduler } from './scheduler.js';
 import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
-import { cropSquare } from './screenshot.js';
+import { cropSquare, captureUrl } from './screenshot.js';
 import { parseCrossTarget, allowCrossSend, CROSS_MAX_LEN, CROSS_MAX_PER_WINDOW } from './crossSend.js';
 import { compressMessages } from './contextCompress.js';
 import { buildHelp } from './help.js';
@@ -1275,6 +1275,26 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
             if (!t) return '要带的内容为空。';
             if (!sendCross) return '当前场景不能给别人发消息（只有 QQ 聊天里可以）。';
             return sendCross({ target, message: t });
+        },
+        // 网页截图：给公开网址截一张图发到当前会话，再让视觉模型看一眼写句摘要（模型自己看不见图）
+        captureUrl: async ({ url } = {}) => {
+            if (!sendSegments) return '当前场景不能截图（只有 QQ 聊天里可以）。';
+            const target = String(url || '').trim();
+            if (!target) return '没有给要截图的网址。';
+            let shot;
+            try {
+                shot = await captureUrl(target, path.join(SAVE_DIR, 'media'));
+            } catch (e) {
+                return `截图失败：${e.message}`;
+            }
+            try {
+                await sendSegments([segImageB64(fs.readFileSync(shot.file))]);
+                markSent('（发了一张网页截图）');
+            } catch (e) {
+                return `截图成功了，但发到当前会话失败：${e.message}`;
+            }
+            const seen = await describeGeneratedImage(shot.file, '这张网页截图里是什么内容？有没有报错或重要信息？');
+            return `已把 ${shot.url} 的截图发到当前会话${seen ? `；画面：${seen}` : ''}。正文里不必再重复描述截图。`;
         },
         notifyOwner: async (message) => {
             const t = String(message || '').trim();

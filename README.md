@@ -119,7 +119,7 @@ QQBot/
 │  ├─ search.js         联网搜索（默认 DeepSeek 内置联网搜索）
 │  ├─ qzone.js          QQ 空间自动说说（随机间隔 / 自评 / 回复评论）
 │  ├─ notes.js          AI 本地文本笔记（data/notes）
-│  ├─ tts.js            文字转语音           screenshot.js  头像居中裁剪
+│  ├─ tts.js            文字转语音           screenshot.js  网址截图 + 头像裁剪
 │  └─ mc.js             MC 服务器状态        captcha.js / shake.js / state.js / datafile.js
 ├─ test/                Vitest 单元测试
 ├─ web/index.html       控制面板页面
@@ -236,7 +236,7 @@ journalctl -u xiaona-bot -f           # 实时日志（文件日志在 logs/YYYY
 sudo bash deploy/linux/update.sh      # 拉代码 + 补依赖 + 重启
 ```
 
-Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（install.sh 已装）；`push.bat` / `restart.bat` / `启动.bat` 是 Windows 专用，Linux 用 systemd 与 `update.sh`。
+Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（install.sh 已装）；`push.bat` / `restart.bat` / `启动.bat` 是 Windows 专用，Linux 用 systemd 与 `update.sh`。AI 的网页截图（`capture_url`）Windows 用系统自带的 Edge，Linux 需要 `apt install -y chromium`（或设 `XIAONA_CHROME` 指向浏览器），没装时工具会回一句明确提示而不是报错。
 
 ---
 
@@ -323,6 +323,7 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 | `ai_balance` | 查 AI 账户余额（账务） | 管理员 |
 | `send_image` / `send_video` / `send_file` / `send_forward` | 发图片 / 视频 / 文件 / 合并转发到当前会话 | 普通用户（发不发由模型判断） |
 | `send_message` | 跨会话带话：给别的人 / 群发一条文本 | 普通用户（模型判断，可拒绝） |
+| `capture_url` | 给公开网址截一张网页截图并发到当前会话 | 普通用户（本机/内网地址拒绝） |
 
 > 联网搜索默认走 DeepSeek 内置联网搜索（复用 `AI_API_KEY`）；切到百度后端时才需在 `.env` 配 `BAIDU_SEARCH_KEY`。对应密钥缺失时搜索工具不开放给模型。工具清单与身份映射见 `agent.js`。
 
