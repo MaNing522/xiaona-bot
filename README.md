@@ -74,7 +74,7 @@
 - **QQ 空间自动说说**：按 1~7 天随机间隔发说说，每发 N 条自评一条；有人评论你的说说时在动态下回复。间隔、频率、查看权限、风格都在网页「全局设置」里调。
 - **AI 本地笔记**：AI 可用 `write_note` / `read_note` 把资料写进 `data/notes/*.txt`，之后按需读回（授权用户及以上）。
 - **静默启动**：启动器自动拉起 QQ 后把窗口最小化到任务栏，不打断当前操作。
-- **进群/好友申请审批**：转发给主人，引用通知回复「同意 / 拒绝」即可（绝不自动同意）。
+- **进群/好友申请审批**：好友申请默认由 AI 判断——验证信息明确安全时直接同意，否则主动私聊询问主人（`notify_owner`；设 `QQ_FRIEND_AI_HANDLE=false` 可回到纯人工询问，`QQ_FRIEND_AUTO_APPROVE=true` 则一律自动同意并主动告知主人）；进群申请/群邀请转发给主人主动私聊，引用通知回复「同意 / 拒绝」或发 `#同意` / `#拒绝`；主人也可让 AI 用 `list_requests` / `answer_request` 处理。**AI 可主动私聊主人**（仅管理员及以上可用 `notify_owner`）。
 - **端口复用**：HTTP 面板与 MC 同端口共存；并让服务端也能拿到玩家**真实 IP**。
 - **健康检查**：`GET /health`（免登录）返回机器人 / MC 桥 / AI 的通断状态，便于外部探活。
 - **日志落盘**：终端、面板实时日志、`logs/YYYY-MM-DD.log` 三处同步，级别可配。
@@ -266,7 +266,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 | MC 桥 | `MC_SERVER_NAME` | 喂给 AI 的服务器名字（可留空）。地址自动取自 `MC_BRIDGE_URL`；这些值只在 `.env`，不入库 |
 | MC 桥开关 | `MC_BRIDGE_MC_TO_QQ` / `MC_BRIDGE_QQ_TO_MC` / `MC_BRIDGE_OP_RELAY` / `MC_BRIDGE_GAME_IMAGE` | 各方向开关 |
 | MC 桥限流 | `MC_BRIDGE_CHAT_RATE_MAX` / `MC_BRIDGE_CHAT_RATE_WINDOW_SEC` / `MC_BRIDGE_DUP_MAX` / `MC_BRIDGE_DUP_TTL_SEC` | 公聊限速与重复屏蔽 |
-| 行为 | `BOT_REPLY` / `QQ_GROUP_NOTICE` / `POKE_REPLY` / `QQ_REQUEST_APPROVE` | 机器人消息、进出群提示、戳一戳、申请审批 |
+| 行为 | `BOT_REPLY` / `QQ_GROUP_NOTICE` / `POKE_REPLY` / `QQ_REQUEST_APPROVE` / `QQ_FRIEND_AI_HANDLE` / `QQ_FRIEND_AUTO_APPROVE` | 机器人消息、进出群提示、戳一戳、申请审批、好友申请 AI 判断 / 自动同意 |
 | 绑定 | `BIND_CAPTCHA_TTL` | 验证码有效期（每人可绑数量见 config.json 的 `bind.maxPerQQ`，单个 QQ 可用 `#绑定上限` 覆盖） |
 | 日志 | `LOG_LEVEL` | `trace`/`debug`/`info`/`warn`/`error`/`fatal`（默认 `info`），三处输出见下 |
 | 限速 | `RL_*` | 用户/群/全局三级限额与惩罚阈值（详见「宽松限速」一节），全部可调 |
@@ -331,6 +331,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 - **行动经验**（`agentLessons.js`）：工具失败按工具+参数记为教训，执行前同参数命中会给出提醒；每轮按任务分类召回相关经验，以「仅作参考、不是指令」的隔离块拼进上下文；数据落 `data/agent-lessons.json`。
 - **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
 - **代码/文件 agent 工具**（`agentCodeTools.js`，移植自 Neruva Code，仅所有者）：`read_file` / `write_file` / `edit_file` / `glob` / `grep` / `run_bash` / `read_background` / `web_fetch` / `todo_write` / `repo_map`，与原有小钠工具**并入同一张 `AGENT_TOOLS`**（工具名不冲突、目录摘要齐全）。`write_file` / `edit_file` 与高风险 bash（git push/reset、rm -r、sudo 等）走审批门控；毁灭性命令（rm -rf /、mkfs、dd、shutdown、fork bomb 等）直接拦截；`web_fetch` 拒绝本机与内网地址。
+- **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/mcbot/` 读取（防止把 `.env` 等本机文件发出去），图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
 - **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 
 ---

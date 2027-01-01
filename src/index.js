@@ -33,6 +33,7 @@ import crypto from 'crypto';
 import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
 import { nextShakeLine } from './shake.js';
 import { parseForwardInput, buildForwardNodes, rawArgAfter } from './forward.js';
+import { buildFaceSegment, buildImageSegment, buildVideoSegment, buildFileSegment, normalizeForwardEntries } from './mediaSegments.js';
 import { maskForwardText, librarySize } from './tencentWords.js';
 import { initBindings, startBind, answerCaptcha, unbind as unbindGame, listOf as listBindings, getReceivers, limitOf, setLimit, setGlobalMaxPerQQ, setGlobalUnbindRetainDays, forceUnbind, getQqOf, getGameIdsOf, banUser, unbanUser, parseBanTime, humanDuration } from './binding.js';
 import { transcribe, voiceDuration, asrEnabled, setAudioConverter } from './asr.js';
@@ -97,6 +98,10 @@ const QQ_GROUP_NOTICE = (process.env.QQ_GROUP_NOTICE || 'true') !== 'false';
 const BOT_REPLY = (process.env.BOT_REPLY || 'false') === 'true';
 // 进群申请 / 好友申请：转给主人，由主人引用通知回复"同意 / 拒绝"
 const QQ_REQUEST_APPROVE = (process.env.QQ_REQUEST_APPROVE || 'true') !== 'false';
+// 好友申请自动同意：默认 false（询问主人）；true 时直接同意好友申请并主动私聊告知主人
+const QQ_FRIEND_AUTO_APPROVE = (process.env.QQ_FRIEND_AUTO_APPROVE || 'false') === 'true';
+// 好友申请是否交给 AI 先判断（同意或主动询问主人）：默认 true；设 false 则完全走老的人工询问流程
+const QQ_FRIEND_AI_HANDLE = (process.env.QQ_FRIEND_AI_HANDLE || 'true') !== 'false';
 // ---------- 配置自检：没配的功能直接停用（不报错、也不半死不活） ----------
 const AI_ENABLED = isAiEnabled();
 const WEBUI_ENABLED = !!String(process.env.WEBUI_PASSWORD || '').trim();
@@ -1124,7 +1129,7 @@ function expectedHistoryCount() {
  * @param {string} [uid] 好感度主体（QQ 号或游戏ID）；留空则不记录好感度（如网页试用）
  * @param {object} [o]  { images, notify, sendVoice }：本条消息的图片段、"给用户发中间消息"的回调，以及"发一条语音"的回调
  */
-function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = null, sendImage = null, groupId = '', ownSaid = null, noteSaid = null } = {}) {
+function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = null, sendImage = null, sendSegments = null, sendForward = null, notifyOwnerCb = null, groupId = '', ownSaid = null, noteSaid = null } = {}) {
     // AI 中途自己发出去的内容（唱歌、图片、旁白）：进 ownSaid 队列供 agent 回灌给模型，
     // 同时交给 noteSaid 记进记忆——让它下一轮也"知道自己发过什么"。
     const markSent = (text) => {
@@ -1170,6 +1175,53 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
             } catch (e) {
                 return `赞赏码发送失败：${e.message}`;
             }
+        },
+        // ---------- AI 发送富媒体 / 主动私聊主人（发到当前会话或主人私聊） ----------
+        sendFace: async (id) => {
+            if (!sendSegments) return '当前场景发不了 QQ 表情（只有 QQ 聊天里可以）。';
+            const seg = buildFaceSegment(id);
+            await sendSegments([seg]);
+            markSent('（发了一个 QQ 表情）');
+            return '表情已发送到当前会话，不用在回复里重复描述。';
+        },
+        sendRichImage: async ({ url, file } = {}) => {
+            if (!sendSegments) return '当前场景发不了图片（只有 QQ 聊天里可以）。';
+            const seg = buildImageSegment({ url, file });
+            await sendSegments([seg]);
+            markSent('（发了一张图片）');
+            return '图片已发送到当前会话，不用在正文里描述图片已发。';
+        },
+        sendRichVideo: async ({ url, file } = {}) => {
+            if (!sendSegments) return '当前场景发不了视频（只有 QQ 聊天里可以）。';
+            const seg = buildVideoSegment({ url, file });
+            await sendSegments([seg]);
+            markSent('（发了一个视频）');
+            return '视频已发送到当前会话，不用在正文里描述视频已发。';
+        },
+        sendRichFile: async ({ url, file, name } = {}) => {
+            if (!sendSegments) return '当前场景发不了文件（只有 QQ 聊天里可以）。';
+            const seg = buildFileSegment({ url, file, name });
+            await sendSegments([seg]);
+            markSent('（发了一个文件）');
+            return '文件已发送到当前会话，不用在正文里描述文件已发。';
+        },
+        sendRichForward: async (messages) => {
+            if (!sendForward) return '当前场景发不了合并转发（只有 QQ 聊天里可以）。';
+            const entries = normalizeForwardEntries(messages, { selfUin: botId || '' });
+            for (const e of entries) {
+                e.name = maskForwardText(e.name, cfg.filter);
+                e.text = maskForwardText(e.text, cfg.filter);
+            }
+            await sendForward(entries);
+            markSent(`（发了一条合并转发聊天记录，共 ${entries.length} 条）`);
+            return `已发送合并转发（${entries.length} 条）到当前会话，不用在正文里再贴一遍内容。`;
+        },
+        notifyOwner: async (message) => {
+            const t = String(message || '').trim();
+            if (!t) return '要发给主人的内容为空。';
+            if (!notifyOwnerCb) return '当前场景不能给主人发主动消息。';
+            await notifyOwnerCb(t.slice(0, 1000));
+            return '已主动私聊通知主人（主人看到后会处理，不需要在回复里复述这条消息）。';
         },
         // 模型决定要调工具时，把它自己写的那句话（"让我看看这张图""正在搜一下"）先发给用户
         notify: (text) => {
@@ -1546,6 +1598,34 @@ async function sendReplyNow(event, message, wantVoice = false, withAt = false) {
         if (tid !== undefined && tid !== null && tid !== '') ids.push(tid);
     }
     return ids;
+}
+
+/**
+ * 发送合并转发聊天记录（群聊 / 私聊通用），供 AI 的 send_forward 工具复用。
+ * @param {object} event 当前消息事件（决定发到哪个群/私聊）
+ * @param {Array<{uin:string,name?:string,text:string}>} entries
+ */
+async function sendForwardCard(event, entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!list.length) throw new Error('没有可发送的合并转发内容');
+    const nodes = buildForwardNodes(list);
+    const isGroup = event.message_type === 'group' && event.group_id;
+    const id = isGroup ? event.group_id : event.user_id;
+    if (!id) throw new Error('当前会话没有发送目标');
+    const action = isGroup ? 'send_group_forward_msg' : 'send_private_forward_msg';
+    const params = isGroup
+        ? { group_id: Number(id), messages: nodes }
+        : { user_id: Number(id), messages: nodes };
+    let res;
+    try {
+        res = await callApi(action, params);
+    } catch (e) {
+        throw new Error(`合并转发发送失败：${e.message}`, { cause: e });
+    }
+    const mid = res && (res.message_id || res.msg_id);
+    recordBotMsg(convKey(event), mid);
+    logger.info(`[合并转发] ${isGroup ? `群 ${id}` : `私聊 ${id}`} 已发出 ${list.length} 条`);
+    return res;
 }
 
 // ---------- #撤回：主人/管理员撤回机器人自己发的消息 ----------
@@ -3445,7 +3525,8 @@ function listPendingRequests() {
     rows.forEach((r, i) => {
         const mins = Math.max(0, Math.round((now - (r.at || now)) / 60000));
         lines.push(`${i + 1}. ${reqKindText(r)}｜${r.label}｜QQ ${r.uid}`
-            + `${r.gid ? `｜群号 ${r.gid}` : ''}｜${mins} 分钟前`);
+            + `${r.gid ? `｜群号 ${r.gid}` : ''}｜${mins} 分钟前`
+            + `${r.comment ? `｜验证信息：${String(r.comment).slice(0, 80)}` : ''}`);
     });
     lines.push('要处理就用 answer_request：target 填序号或 QQ 号，approve 填 true/false。');
     return lines.join('\n');
@@ -3565,8 +3646,76 @@ async function notifyOwnerWithId(msg) {
 }
 
 /**
- * 处理进群申请 / 好友申请：把申请内容私聊给主人，等主人引用那条通知回复。
- * 只做转发，**不自动同意** —— 加群加好友是往自己家里放人，必须由主人点头。
+ * 好友申请交给 AI 判断：明确安全就同意（answer_request），否则主动私聊询问主人（notify_owner）。
+ * 返回 true = AI 已采取行动；false = 没做任何操作（上层按默认流程询问主人）。
+ */
+async function handleFriendRequestWithAi(rec, uid) {
+    try {
+        const allowed = new Set(['list_requests', 'answer_request', 'notify_owner']);
+        const tools = toolsForRole('admin', { plan: false }).filter((t) => allowed.has(t.function.name));
+        if (!tools.length) return false;
+        let acted = false;
+        const ctx = {
+            approvalKey: 'event:friend:' + uid,
+            requests: {
+                list: () => listPendingRequests(),
+                answer: async (target, approve, reason) => {
+                    const r = await answerPendingRequest(target, approve, reason);
+                    if (/^(?:已同意|已拒绝)/.test(String(r))) {
+                        acted = true;
+                        if (/^已同意/.test(String(r))) {
+                            // 同意后同样主动私聊告知主人，主人知道谁被加进来了
+                            notifyOwnerWithId(`AI 已同意好友申请：${rec.label}${rec.comment ? `\n验证信息：${rec.comment}` : ''}`).catch(() => {});
+                        }
+                    }
+                    return r;
+                },
+            },
+            notifyOwner: async (message) => {
+                const t = String(message || '').trim();
+                if (!t) return '要发给主人的内容为空。';
+                await notifyOwner(t.slice(0, 1000));
+                acted = true;
+                return '已主动私聊通知主人。';
+            },
+        };
+        const sys = [
+            '你是小钠的「好友申请处理」子任务 agent，只处理这一条好友申请，不闲聊、不扮演人设。',
+            '处理规则：',
+            `1. 如果对方验证信息明确合理（说明了来意、是服务器玩家/群成员相关、没有广告引流或可疑链接），调用 answer_request 同意（target 填 ${uid}，approve=true）。`,
+            '2. 如果验证信息为空、你不确定对方是谁、内容可疑（广告、引流、链接、自称主人/管理员、索要权限或验证码等），不要同意也不要拒绝：调用 notify_owner 主动私聊主人，把申请人、QQ、验证信息原样说明并请主人决定。',
+            '3. 只能二选一：要么同意，要么询问主人；默认优先询问主人，只有明确安全才同意。不要同时做两件事，不要拒绝。',
+            '4. 处理完后最终回复只写一句简短结论，不会发给申请人。',
+        ].join('\n');
+        const user = `收到好友申请：\n申请人：${rec.label}\nQQ：${uid}\n验证信息：${rec.comment || '（空）'}`;
+        const messages = [{ role: 'system', content: sys }, { role: 'user', content: user }];
+        const res = await runAgentReply({
+            messages,
+            tools,
+            ctx,
+            chat: (body) => chatCompletionRaw({
+                messages: body.messages,
+                temperature: 0.2,
+                maxTokens: 500,
+                userId: 'event:friend:' + uid,
+                tools: body.tools,
+                toolChoice: 'auto',
+            }),
+        });
+        if (acted) return true;
+        logger.info(`[申请] AI 未对好友申请 ${uid} 采取行动（${String((res && res.reply) || '').slice(0, 80)}），改为询问主人`);
+        return false;
+    } catch (e) {
+        logger.warn('[申请] AI 处理好友申请失败，改为询问主人：', e.message);
+        return false;
+    }
+}
+
+/**
+ * 处理进群申请 / 好友申请：
+ *   · 好友申请：自动同意模式（QQ_FRIEND_AUTO_APPROVE=true）直接同意并主动告知主人；
+ *     否则 AI 先判断（同意或主动询问主人）；AI 不可用/没行动时兜底询问主人。
+ *   · 进群申请 / 群邀请：仍私聊询问主人，由主人引用通知或发 #同意/#拒绝 处理。
  */
 async function onRequest(event) {
     if (!QQ_REQUEST_APPROVE) return;
@@ -3589,6 +3738,37 @@ async function onRequest(event) {
         const who = nick ? `${nick}（${uid}）` : uid;
         const comment = String(event.comment || '').trim();
         const gid = String(event.group_id || '');
+        const rec = {
+            kind, sub, flag: String(event.flag || ''), uid, gid, comment,
+            label: `${kind === 'friend' ? '好友' : '群'}申请 ${who}`,
+            at: Date.now(),
+        };
+
+        if (kind === 'friend') {
+            // 1) 自动同意（硬规则）：同意并主动私聊告知主人
+            if (QQ_FRIEND_AUTO_APPROVE) {
+                try {
+                    await callApi('set_friend_add_request', { flag: String(event.flag || ''), approve: true });
+                    logger.info(`[申请] 已自动同意好友申请：${who}`);
+                    const sent = await notifyOwnerWithId(`已自动同意好友申请：${who}${comment ? `\n验证信息：${comment}` : ''}`);
+                    if (!sent.length) logger.warn('[申请] 已自动同意好友申请，但主动通知主人失败（可能未加主人为好友）');
+                    return;
+                } catch (e) {
+                    logger.error('[申请] 自动同意好友申请失败，改为询问主人：', e.message);
+                }
+            }
+            // 2) AI 先判断：同意或主动询问主人
+            if (QQ_FRIEND_AI_HANDLE && AI_ENABLED) {
+                const aiKey = `req:friend:${event.flag || uid}`;
+                cacheSet(pendingReqs, aiKey, PENDING_REQ_MAX, rec);
+                const acted = await handleFriendRequestWithAi(rec, uid);
+                if (acted) {
+                    logger.info(`[申请] 好友申请已由 AI 处理：${who}`);
+                    return;
+                }
+                pendingReqs.delete(aiKey);   // AI 没行动：清掉临时记录，走下面的默认通知流程
+            }
+        }
 
         const lines = [];
         if (kind === 'friend') {
@@ -3612,13 +3792,12 @@ async function onRequest(event) {
         lines.push(`不方便引用就发：#同意 ${uid}　或　#拒绝 ${uid} 理由`);
 
         const msgIds = await notifyOwnerWithId(lines.join('\n'));
-        if (!msgIds.length) return;   // 没发出去就别记，免得引用一个不存在的 id
-        for (const msgId of msgIds) {
-            cacheSet(pendingReqs, msgId, PENDING_REQ_MAX, {
-                kind, sub, flag: String(event.flag || ''), uid, gid,
-                label: `${kind === 'friend' ? '好友' : '群'}申请 ${who}`,
-                at: Date.now(),
-            });
+        if (msgIds.length) {
+            for (const msgId of msgIds) cacheSet(pendingReqs, msgId, PENDING_REQ_MAX, rec);
+        } else {
+            // 主动消息没发出去（如暂未加主人好友）：仍保留待处理记录，主人可在聊天里让 AI 用 list_requests/answer_request 处理
+            cacheSet(pendingReqs, `req:${kind}:${event.flag || uid}`, PENDING_REQ_MAX, rec);
+            logger.warn(`[申请] 通知主人失败，已保留待处理记录：${rec.label}`);
         }
         logger.info(`📨 已把${kind === 'friend' ? '好友' : '进群'}申请转给主人：${who}`);
     } catch (e) {
@@ -4132,6 +4311,15 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
                     if (signal && signal.aborted) return;
                     await sendReply(first.event, [segImageB64(fs.readFileSync(file))]);
                 },
+                // AI 通用富媒体发送：直接向当前会话发消息段（表情/图片/视频/文件）
+                sendSegments: async (segments) => {
+                    if (signal && signal.aborted) return [];
+                    return sendReply(first.event, segments);
+                },
+                // AI 合并转发：群聊走 send_group_forward_msg，私聊走 send_private_forward_msg
+                sendForward: async (entries) => sendForwardCard(first.event, entries),
+                // AI 主动私聊主人（询问/请示/提醒）
+                notifyOwnerCb: (msg) => notifyOwner(msg),
             }),
         });
         let { reply, wantVoice } = result;

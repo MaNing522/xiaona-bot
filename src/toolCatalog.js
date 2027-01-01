@@ -57,6 +57,12 @@ export const TOOL_SUMMARIES = {
     web_fetch: '抓取公开网页/接口正文（HTML 去标签，最多 5000 字；拒绝本机与内网地址）',
     todo_write: '维护多步骤任务的待办清单（仅记录，不自动执行）',
     repo_map: '生成项目代码大纲（文件与函数/类符号列表），看新代码库先用它',
+    send_face: '发送一个 QQ 小黄脸表情（id 为 QQ 表情编号，如 14=微笑、178=斜眼笑）',
+    send_image: '发送图片到当前会话（公开 URL 或媒体目录里的本地文件，上限 10MB）',
+    send_video: '发送视频到当前会话（公开 URL 或媒体目录里的本地文件，上限 20MB）',
+    send_file: '发送文件到当前会话（公开 URL 或媒体目录里的本地文件，上限 10MB，可指定文件名）',
+    send_forward: '发送合并转发聊天记录到当前会话（最多 30 条，每条可带昵称/QQ/文字）',
+    notify_owner: '主动私聊主人/主人档发一条消息（询问、请示、提醒；仅管理员及以上）',
 };
 
 function firstSentence(text) {

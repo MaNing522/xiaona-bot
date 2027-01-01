@@ -734,6 +734,123 @@ export const AGENT_TOOLS = [
       return `项目大纲（${r.n_files} 个文件，${r.n_symbols} 个符号${r.truncated ? '，已截断' : ''}）：\n${r.summary || '（没找到识别到的符号）'}`;
     },
   },
+  // ---------- 富媒体发送 / 主动私聊主人 ----------
+  {
+    minRole: 'guest',
+    function: {
+      name: 'send_face',
+      description: '发送一个 QQ 小黄脸表情到当前会话（想用表情回应时用）。id 是 QQ 表情编号，如 14=微笑、178=斜眼笑、179=doge；一次一个。',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'integer', description: 'QQ 表情编号（0-999），如 14、178' } },
+        required: ['id'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendFace) return '当前场景发不了 QQ 表情（只有 QQ 聊天里可以）。';
+      return ctx.sendFace(args.id);
+    },
+  },
+  {
+    minRole: 'authorized',
+    function: {
+      name: 'send_image',
+      description: '发送一张图片到当前会话。url 传公开图片地址（http/https）；file 传本地媒体路径（只能从 media/、web/assets/、data/media/、data/maps/、data/mcbot/ 读取，上限 10MB）。用于发图片/表情包，不要只在正文里假装发了图。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '公开图片 URL（与 file 二选一）' },
+          file: { type: 'string', description: '本地图片路径（与 url 二选一）' },
+        },
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendRichImage) return '当前场景发不了图片（只有 QQ 聊天里可以）。';
+      return ctx.sendRichImage({ url: args.url, file: args.file });
+    },
+  },
+  {
+    minRole: 'authorized',
+    function: {
+      name: 'send_video',
+      description: '发送一个视频到当前会话。url 传公开视频地址，或 file 传媒体目录里的本地视频（上限 20MB；更大的请用 url）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '公开视频 URL（与 file 二选一）' },
+          file: { type: 'string', description: '本地视频路径（与 url 二选一）' },
+        },
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendRichVideo) return '当前场景发不了视频（只有 QQ 聊天里可以）。';
+      return ctx.sendRichVideo({ url: args.url, file: args.file });
+    },
+  },
+  {
+    minRole: 'authorized',
+    function: {
+      name: 'send_file',
+      description: '发送一个文件到当前会话（可选 name 指定显示的文件名）。url 传公开文件地址，或 file 传媒体目录里的本地文件（上限 10MB；更大的请用 url）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '公开文件 URL（与 file 二选一）' },
+          file: { type: 'string', description: '本地文件路径（与 url 二选一）' },
+          name: { type: 'string', description: '显示的文件名（可选，默认用原文件名）' },
+        },
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendRichFile) return '当前场景发不了文件（只有 QQ 聊天里可以）。';
+      return ctx.sendRichFile({ url: args.url, file: args.file, name: args.name });
+    },
+  },
+  {
+    minRole: 'authorized',
+    function: {
+      name: 'send_forward',
+      description: '发送合并转发聊天记录到当前会话（群聊/私聊均可，最多 30 条）。messages 是数组，每条 {name?: 昵称, qq?: 5-14位QQ号, text: 内容}；qq 省略时用机器人自己。用于把整理好的多段聊天记录/引述做成卡片发出，不要只在正文里贴原文。',
+      parameters: {
+        type: 'object',
+        properties: {
+          messages: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: '显示昵称（可选）' },
+                qq: { type: 'string', description: '发送者 QQ 号（可选，5-14 位数字）' },
+                text: { type: 'string', description: '这一条的内容' },
+              },
+              required: ['text'],
+            },
+          },
+        },
+        required: ['messages'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.sendRichForward) return '当前场景发不了合并转发（只有 QQ 聊天里可以）。';
+      return ctx.sendRichForward(args.messages);
+    },
+  },
+  {
+    minRole: 'admin',
+    function: {
+      name: 'notify_owner',
+      description: '主动给主人/主人档发一条 QQ 私聊消息（询问、请示、提醒主人）。只在确实需要主人决定或告知主人时使用，不得用来刷屏或闲聊。',
+      parameters: {
+        type: 'object',
+        properties: { message: { type: 'string', description: '要发给主人的内容（简洁说明来意）' } },
+        required: ['message'],
+      },
+    },
+    run: async (args, ctx) => {
+      if (!ctx.notifyOwner) return '当前场景不能给主人发主动消息。';
+      return ctx.notifyOwner(String(args.message || '').trim());
+    },
+  },
   {
     // 工具目录按需披露：系统提示只列一行摘要，完整说明用本工具查（neruva-control 同款设计）
     minRole: 'guest',
