@@ -29,6 +29,7 @@ import { handleScheduler, initScheduler } from './scheduler.js';
 import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { cropSquare } from './screenshot.js';
 import { parseCrossTarget, allowCrossSend, CROSS_MAX_LEN, CROSS_MAX_PER_WINDOW } from './crossSend.js';
+import { compressMessages } from './contextCompress.js';
 import { buildHelp } from './help.js';
 import crypto from 'crypto';
 import { startMcBridge, sendToMc, getBridgeStatus, getPlayers, isMcConnected, getPlanPlayer, isPlanAvailable, bindCheck, pushWhitelist, runMcCommand as runMcCommandBridge, suggestMcCommand, banPlayers as banPlayersOnMc, banEachPlayer, unbanEachPlayer, applyBridgeConfig, isMcConfigured, getBridgeTarget, pluxSetQQ, setOnBridgeReady } from './mcbridge.js';
@@ -363,9 +364,8 @@ function queueBy(map, key, task) {
 
 // 发送队列（按会话）：语音合成很慢，不能让后一条文字抢在语音前面
 const sendQueues = new Map();
-// AI 会话（按会话）：同一时刻只跑一轮。运行期间同一个人新发的消息**不排队**，
-// 而是在下一次请求模型前作为「引导」追加进当前对话（正常 agent 的 steering）；
-// 别人的消息留在收件箱里，等这一轮结束后按到达顺序处理。
+// AI 会话（按会话）：同一时刻只跑一轮。**排队式**——运行期间来的新消息（同一个人的也一样）
+// 都留在收件箱里，等当前这一轮结束后按到达顺序一条一条处理，不会半路塞进正在跑的对话。
 const aiSessions = new Map();
 
 /**
@@ -378,14 +378,19 @@ function aiRunTimeoutMs() {
     return (Number.isFinite(n) && n >= 30 ? Math.min(600, Math.round(n)) : 120) * 1000;
 }
 
-/** 从会话收件箱里取出同一个人的消息（保持到达顺序），其余留在队列里 */
-function takeSteerable(s, uid) {
-    if (!uid) return [];
-    const take = [];
-    const keep = [];
-    for (const j of s.inbox) (j.uid === uid ? take : keep).push(j);
-    if (take.length) s.inbox = keep;
-    return take;
+/**
+ * 上下文压缩阈值（字符）：config.json 的 ai.contextChars，0 / 非法 = 关闭压缩。
+ * 超过它就先把较早的对话压成要点，避免历史把上下文撑爆、服务商直接报超长。
+ */
+function contextCharLimit() {
+    const n = Number(cfg.ai && cfg.ai.contextChars);
+    return Number.isFinite(n) && n > 0 ? Math.min(200000, Math.round(n)) : 0;
+}
+
+/** 压缩时保留最近几条原文（config.json 的 ai.contextKeep，4~60） */
+function contextKeepRecent() {
+    const n = Number(cfg.ai && cfg.ai.contextKeep);
+    return Number.isFinite(n) ? Math.min(60, Math.max(4, Math.round(n))) : 12;
 }
 
 /** 提交一条交给 AI 的消息（不阻塞调用方） */
@@ -402,7 +407,7 @@ function submitAiJob(ckey, job) {
     }
 }
 
-/** 会话级 agent 主循环：一轮一轮跑，一轮内部靠 steer 吸收新消息 */
+/** 会话级 agent 主循环：按到达顺序一轮一轮跑（排队式，运行中来的消息不插队） */
 async function runAiSession(s) {
     try {
         while (s.inbox.length) {
@@ -420,8 +425,8 @@ async function runAiSession(s) {
 }
 
 /**
- * 跑一轮：限速按「轮」申请一次（同一轮里被引导进来的消息不再单独排队，
- * 否则会和 rateLimit 的同会话 inFlight 互锁），然后交给 runAI。
+ * 跑一轮：限速按「轮」申请一次（排队式，每条消息各自成轮，不跟别的消息合并），
+ * 然后交给 runAI。
  */
 async function runAiTurn(s, job) {
     // 先建 AbortController：在等限速的空档里，对方一句「闭嘴」也能把这一轮停掉
@@ -429,9 +434,6 @@ async function runAiTurn(s, job) {
     s.abort = ac;
     let timer = null;
     let ticket = null;
-    // 本轮消息 / 被引导进来的消息（既追加给模型，也留一份给 runAI 写记忆）
-    let jobs = [job];
-    const steered = [];
     try {
         ticket = await acquire({
             userId: job.uid,
@@ -449,37 +451,19 @@ async function runAiTurn(s, job) {
         if (ac.signal.aborted) return; // 排队期间已被「闭嘴」打断
         if (ticket.waitMs > 3000) logger.info(`[限速] ${s.ckey} 排队 ${Math.round(ticket.waitMs / 1000)}s 后放行`);
 
-        // 首条 + 此刻已经在排队的同一个人的消息（一起看，统一回一次）
-        jobs = [job, ...takeSteerable(s, job.uid)];
-        const steer = async () => {
-            const batch = takeSteerable(s, job.uid);
-            if (!batch.length) return [];
-            const out = [];
-            for (const j of batch) {
-                const p = await prepareAiJob(j);
-                if (!p) continue;
-                steered.push(p);
-                out.push({ role: 'user', content: p.metaLine });
-            }
-            if (out.length) logger.info(`[AI] ${s.ckey} 引导：本轮运行中又收到 ${out.length} 条，已塞进当前对话`);
-            return out;
-        };
-
         const timeoutMs = aiRunTimeoutMs();
         timer = setTimeout(() => ac.abort(), timeoutMs);
         const timedOut = new Promise((_, reject) => {
             ac.signal.addEventListener('abort', () => reject(new Error('AI_RUN_TIMEOUT')), { once: true });
         });
-        await Promise.race([runAI(jobs, steered, ac.signal, steer), timedOut]);
+        await Promise.race([runAI(job, ac.signal), timedOut]);
     } catch (e) {
         const why = ac.signal.reason && ac.signal.reason.message;
         if (why === 'SHUTUP') {
             logger.info(`[AI] ${s.ckey} 对方要求别说话，本轮已中止`);
         } else if (ac.signal.aborted) {
             logger.warn(`[AI] ${s.ckey} 处理超过 ${Math.round(aiRunTimeoutMs() / 1000)} 秒，已中止本轮，继续处理后面的消息`);
-            // 合并进来但还没处理的消息放回收件箱，下一轮继续；卡住提示只发一次
-            for (let i = steered.length - 1; i >= 0; i -= 1) s.inbox.unshift(steered[i]);
-            for (let i = jobs.length - 1; i >= 1; i -= 1) s.inbox.unshift(jobs[i]);
+            // 其余消息本来就还在收件箱里排队（没被合并进来），下一轮照常处理
             sendReply(job.event, '⏳ 刚刚那条我想太久卡住了，先跳过啦，你再发一次吧～').catch(() => {});
         } else {
             logger.error('❌ 处理异常:', briefApiErr(e));
@@ -840,11 +824,10 @@ function buildTurnContext({ memory = '', sessionNote = '', lessons = '', approva
  * @param {boolean}[o.allowImage] 是否开放图片识别工具（仅当本条消息带图片时才开）
  * @param {string} [o.userId]    KV 缓存隔离
  * @param {object} [o.ctx]       工具执行上下文（search/mcStatus/playerQuery/balance/remember/recall）
- * @param {Function}[o.steer]    引导回调：每步请求模型前拉取用户新消息（mid-run steering）
- * @param {Array}  [o.extraUserMessages] 本轮已合并的其他用户消息（同一个人连发的几条）
+ * @param {Array}  [o.extraUserMessages] 额外追加给模型的 user 消息（目前只有特殊场景用，普通对话不传）
  * @returns {Promise<{reply:string, wantVoice:boolean, skip:boolean}>}
  */
-async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, steer = null, extraUserMessages = [], onDelta = null }) {
+async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest', allowSkip = false, allowSearch = true, allowImage = false, allowVoice = false, userId = '', sessionNote = '', ctx = {}, signal = null, extraUserMessages = [], onDelta = null }) {
     const caps = { plan: isPlanAvailable() };
     let tools = toolsForRole(role, caps);
     if (!allowSearch) tools = tools.filter((t) => t.function.name !== 'web_search');
@@ -910,6 +893,33 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
         });
     };
 
+    // 上下文快满时压缩：把较早的对话交给模型压成要点塞回 system，只保留最近若干条原文。
+    // 阈值与保留条数来自 config.json 的 ai.contextChars / ai.contextKeep（0 = 关闭）。
+    const pack = await compressMessages({
+        messages,
+        limitChars: contextCharLimit(),
+        keepRecent: contextKeepRecent(),
+        summarize: async (promptText) => {
+            const r = await chatCompletionRaw({
+                messages: [
+                    { role: 'system', content: '你是对话摘要器：只输出要点，不寒暄、不解释、不用 markdown。' },
+                    { role: 'user', content: promptText },
+                ],
+                temperature: 0.3,
+                maxTokens: 1200,
+                userId,
+                signal,
+                timeoutMs: 30000,
+            });
+            return String((r && r.content) || '').trim();
+        },
+    });
+    if (pack.compressed) {
+        messages.length = 0;
+        messages.push(...pack.messages);
+        logger.info(`🗜️ 上下文压缩：较早 ${pack.olderCount} 条（约 ${pack.olderChars} 字）→ 摘要 ${pack.summaryChars} 字，压缩后约 ${pack.afterChars} 字`);
+    }
+
     // 工具调用循环、【REPLY】/【VOICE】标记解析、是否跳过，统一由 agent 内核处理
     const runCtx = { ...(ctx || {}), taskText, taskClass, app, approvalKey: (ctx && ctx.approvalKey) || approvalKey };
     const usedTools = [];
@@ -920,7 +930,6 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
         chat,
         ctx: runCtx,
         signal,
-        steer,
         onTool: (name, args) => {
             usedTools.push(name);
             logger.info(`🛠️ 工具调用 ${name} ${JSON.stringify(args)}`);
@@ -4116,7 +4125,7 @@ async function onMessage(event) {
             logger.info('🛑 所有者/群主制止，贴吧模式已停止');
         }
         engageSessions.delete(ck);
-        // 正在思考/跑工具的那一轮也要停：这本身就是最明确的「引导」
+        // 正在思考/跑工具的那一轮也要停（顺带清掉收件箱里排队的消息）
         const s = aiSessions.get(ck);
         if (s) {
             s.inbox.length = 0;
@@ -4129,8 +4138,8 @@ async function onMessage(event) {
     // AI 未启用：不用占限速额度，也不该因为"额度用满"去回复（那些话只有开 AI 时才该说）
     if (!AI_ENABLED) return;
 
-    // 交给会话 agent：同一会话同一时刻只跑一轮；这个人随后发的消息不会排队等这一轮结束，
-    // 而是在下一次请求模型前「引导」进当前对话；别人的消息按到达顺序等下一轮。
+    // 交给会话 agent：同一会话同一时刻只跑一轮，**排队式**——这条消息（以及运行期间来的
+    // 其他消息）都按到达顺序在收件箱里等，不会插进正在跑的那一轮。
     submitAiJob(ckey, {
         event,
         uid: String(event.user_id),
@@ -4143,7 +4152,7 @@ async function onMessage(event) {
 
 /**
  * 把一条 QQ 消息整理成 AI 需要的上下文（昵称 / 元数据行 / 记忆键 / 图片）。
- * 正常消息和运行中被「引导」进来的消息都走这里，保证模型看到的信息一致。
+ * 正常消息和排队后轮到的那条都走这里，保证模型看到的信息一致。
  * @returns {Promise<object|null>} null = 这条不该参与 AI（如对方是机器人）
  */
 async function prepareAiJob(job) {
@@ -4208,16 +4217,15 @@ async function tiebaNoteFor(event, targetQq) {
 }
 
 // AI 回复主流程（含搜索/语音/多条回复）
-// jobs：本轮要处理的消息（首条 + 同一个人连发的几条）；steered：运行中被引导进来的消息
-async function runAI(jobs, steered = [], signal = null, steer = null) {
+// job：本轮要处理的那一条消息（排队式：一次只处理一条，其余留在收件箱等下一轮）
+async function runAI(job, signal = null) {
     // 没配 AI_API_KEY：AI 对话整体停用（启动时已提示，这里静默跳过，不在群里刷屏）
     if (!AI_ENABLED) return;
     if (signal && signal.aborted) return;
-    const first = jobs[0];
+    const first = job;
     // 会话设置（语音开关 / 补充提示词）；未传入时回退到该会话的生效值
     const cs = first.cset || chatCfg.getEffective(convKey(first.event));
-    // 本轮真正交给模型的消息（首条 + 同一人连发 + 运行中引导进来的）；提前声明，
-    // 让任何退出路径都能把它们记进记忆。
+    // 本轮真正交给模型的消息；提前声明，让任何退出路径都能把它记进记忆。
     const prepared = [];
     // sing 工具自己会把歌声发出去；记一下，模型若没再给文字就不必补"没听懂"的兜底
     let voiceSent = false;
@@ -4240,18 +4248,13 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
         aiMemSaved = true;
         recordMessage(prepared[0].memKey, 'ai', saidNow.join('\n'), { scene: prepared[0].memScene });
     };
-    // 被打断时补记：喊停/报错会把排队消息清掉或丢弃，这一轮看到的消息全记；
-    // 超时则会把引导/连发的消息放回收件箱重跑，只补记首条，免得记忆里重复。
+    // 被打断时补记：只处理一条，这条确实被模型看到了，记一次就够了
     const saveAbortedUsers = () => {
-        const why = signal && signal.reason;
-        const shutup = !!(why && (why.name === 'ShutUp' || why.message === 'SHUTUP'));
-        rememberUsers(shutup ? [...prepared, ...steered] : prepared.slice(0, 1));
+        rememberUsers(prepared.slice(0, 1));
     };
     try {
-        for (const j of jobs) {
-            const p = await prepareAiJob(j);
-            if (p) prepared.push(p);
-        }
+        const p = await prepareAiJob(job);
+        if (p) prepared.push(p);
         if (!prepared.length) return;
         // 日志直接标出这轮有没有带上最近对话和会话补充提示词，排查时一眼能看出来
         const turns = Array.isArray(prepared[0].turns) ? prepared[0].turns : [];
@@ -4262,7 +4265,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
         const imgs = prepared.flatMap((p) => p.imgs);
         // 统计：这一轮确实把消息交给了 AI，记一次「唤起」
         bumpConvStat(convKey(first.event), 'wake');
-        // 同一轮里只要有一条是明确在叫它，整轮就不能跳过
+        // 这条是不是明确在叫它（只有"群里仅命中关键词"这种模糊触发才允许跳过）
         const allowSkip = prepared.every((p) => p.allowSkip);
         // 贴吧模式：本会话指定了反击对象时，追加针对他的本轮提示
         const tiebaNote = cs.tiebaTarget ? await tiebaNoteFor(first.event, cs.tiebaTarget) : '';
@@ -4279,9 +4282,6 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
             // 会话级补充提示词 + 贴吧模式反击提示（未设置则空）
             sessionNote: [cs.extraPrompt, tiebaNote].filter(Boolean).join('\n\n'),
             signal,
-            steer,
-            // 同一个人连发的其他几条本来就属于这一轮，直接作为追加的 user 消息给模型
-            extraUserMessages: prepared.slice(1).map((p) => ({ role: 'user', content: p.metaLine })),
             ctx: buildAgentCtx(prepared[0].memKey, String(first.event.user_id), {
                 images: imgs,
                 // 群公告工具要按当前群查（私聊/游戏里没有群）
@@ -4338,8 +4338,8 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
         // 该会话关闭了语音：不发语音（AI 就算标记了 VOICE:YES 也降级成文字）
         if (!cs.voice) wantVoice = false;
 
-        // 真正触发回复的这几条才进记忆（含被引导进来的；带上当时所在的群 / 私聊）
-        rememberUsers([...prepared, ...steered]);
+        // 真正触发回复的这条才进记忆（带上当时所在的群 / 私聊）
+        rememberUsers(prepared);
 
         // AI 中途自己发出去的内容（唱歌、地图、旁白）也进记忆，否则下一轮它不知道自己发过什么
         saveAiSaid();
@@ -4386,7 +4386,7 @@ async function runAI(jobs, steered = [], signal = null, steer = null) {
             return;
         }
         // 报错回复失败，但对方确实说过这些：照样记进记忆，别因为一次异常就断片
-        rememberUsers([...prepared, ...steered]);
+        rememberUsers(prepared);
         saveAiSaid();
         // 只记一句人话，别把整个 retcode JSON 连同堆栈刷出来
         logger.error('❌ 处理异常:', briefApiErr(err));

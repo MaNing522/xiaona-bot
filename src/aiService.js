@@ -130,10 +130,15 @@ export function aiSettings() {
   const effort = String(a.reasoningEffort || 'auto').trim().toLowerCase();
   const temp = Number(a.temperature);
   const ctx = Number(a.contextMessages);
+  const ctxChars = Number(a.contextChars);
+  const ctxKeep = Number(a.contextKeep);
   return {
     thinking: a.thinking !== false,
     reasoningEffort: ['low', 'high', 'max'].includes(effort) ? effort : 'auto',
     contextMessages: Number.isFinite(ctx) ? Math.min(100, Math.max(5, Math.round(ctx))) : 40,
+    // 0 = 关闭压缩；其余夹到 4000~200000 字符
+    contextChars: Number.isFinite(ctxChars) ? Math.min(200000, Math.max(0, Math.round(ctxChars))) : 24000,
+    contextKeep: Number.isFinite(ctxKeep) ? Math.min(60, Math.max(4, Math.round(ctxKeep))) : 12,
     temperature: Number.isFinite(temp) ? Math.min(2, Math.max(0, temp)) : 0.7,
   };
 }

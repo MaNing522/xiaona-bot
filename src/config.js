@@ -83,12 +83,16 @@ export const DEFAULTS = {
     //   thinking       是否让模型先思考（关闭后回复更快、更省钱）
     //   reasoningEffort 思考强度：auto 跟随模型默认 / low / high / max（DeepSeek 2026 的取值）
     //   contextMessages 每次注入给 AI 的「最近对话」条数（5~100）
+    //   contextChars    上下文压缩阈值（字符，0 = 关闭）：本轮上下文总量超过它就把较早的对话压成要点
+    //   contextKeep     压缩时保留最近多少条对话原文（4~60）
     //   temperature     采样温度（0~2）
     //   runTimeoutSec   单轮 AI 总超时（30~600 秒）：卡住就中止，别堵住同会话后面的消息
     ai: {
         thinking: true,
         reasoningEffort: 'auto',
         contextMessages: 40,
+        contextChars: 24000,
+        contextKeep: 12,
         temperature: 0.7,
         runTimeoutSec: 120,
     },

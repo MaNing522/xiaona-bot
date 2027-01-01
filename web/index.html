@@ -860,6 +860,11 @@ function gcRender(){
     '<div><label>上下文条数（5~100）</label><input id="gcCtx" type="number" min="5" max="100" step="1" value="'+(Number(ai.contextMessages)||40)+'"></div>'+
     '<div><label>温度（0~2）</label><input id="gcTemp" type="number" min="0" max="2" step="0.1" value="'+(Number(ai.temperature))+'"></div>'+
     '</div>'+
+    '<div class="row">'+
+    '<div><label>上下文压缩阈值（字符，0=关闭）</label><input id="gcCtxChars" type="number" min="0" max="200000" step="1000" data-gc="ai.contextChars" value="'+(ai.contextChars==null?24000:Number(ai.contextChars))+'"></div>'+
+    '<div><label>压缩后保留最近条数（4~60）</label><input id="gcCtxKeep" type="number" min="4" max="60" step="1" data-gc="ai.contextKeep" value="'+(ai.contextKeep==null?12:Number(ai.contextKeep))+'"></div>'+
+    '</div>'+
+    '<div class="hint">上下文快满时（本轮消息总量超过阈值字符数），先把较早的对话交给模型压成要点再请求，只保留最近几条原文；不会丢当前这句。填 0 关闭压缩。</div>'+
     '<h2 style="font-size:14px;margin:18px 0 4px">记忆</h2>'+
     '<label>每人保留对话条数（5~100）</label><input id="gcMemMax" type="number" min="5" max="100" step="1" value="'+(Number(mem.maxUserMessages)||40)+'">'+
     '<div class="hint">记忆按「人」存（QQ 号 / 游戏玩家），只记录真正触发 AI 回复的消息；条数越少越省 token，越多越能记住以前聊过的事。来源群会以 [群号] / [私聊] / [游戏] 标注在记忆里。</div>';

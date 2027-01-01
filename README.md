@@ -257,7 +257,7 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 | 语音 | `TTS_VOICE_ID` | 玉峰语音合成（kktts，免密钥）；音色 ID 默认甜妹音，列表见 `kktts.php?action=list` |
 | 余额统计 | `#余额矫正 <充值总金额> <已使用> [币种]` | `#余额` 的累计充值/已使用直接用命令设定（元），之后充值在该基数上累加；不设则自首次查询起记账 |
 | 记忆 | `MEMORY_MAX_LONGTERM` / `MEMORY_MAX_AGE_DAYS` | 长期记忆条数上限、消息超时清理天数；每人保留的对话条数见 config.json 的 `memory.maxUserMessages`（5~100，默认 40） |
-| AI / 上下文 | config.json 的 `ai` 段 | `thinking` 是否思考、`reasoningEffort` 思考强度（auto/low/high/max）、`contextMessages` 注入条数（5~100，默认 40）、`temperature`；网页「全局设置」可改，热加载生效 |
+| AI / 上下文 | config.json 的 `ai` 段 | `thinking` 是否思考、`reasoningEffort` 思考强度（auto/low/high/max）、`contextMessages` 注入条数（5~100，默认 40）、`contextChars` 上下文压缩阈值（字符，默认 24000，0=关闭）、`contextKeep` 压缩后保留最近条数（4~60，默认 12）、`temperature`；网页「全局设置」可改，热加载生效 |
 | 唤起会话 | `ENGAGE_DEBUG` | 置 `true` 打印唤起判断的额度消耗，便于排查 |
 | 面板 | `WEBUI_HOST` / `WEBUI_HTTPS` / `WEBUI_PORT` / `WEBUI_HTTP_PORT` / `WEBUI_USER` / `WEBUI_PASSWORD` | 密码留空则面板不启动；默认 HTTP 80，设 `WEBUI_HTTPS=true` 即切回 HTTPS（443）；`WEBUI_HTTP_PORT` 为 HTTP→HTTPS 跳转端口，仅 HTTPS 模式生效（0=关闭）；`WEBUI_HOST` 支持 IPv6（填 `::` 或 `[::]` 可同时监听 IPv4/IPv6） |
 | 独立面板（可选） | `WEBUI_STANDALONE` / `BOT_INTERNAL_PORT` / `BOT_INTERNAL_TOKEN` | 设 `WEBUI_STANDALONE=1` 后 `src/index.js` 只提供本机内部 API（`127.0.0.1:3100`），另起 `node src/webuiMain.js` 独立跑面板；面板经内部 API 取状态/转发命令，进程重启互不影响（也可 `pm2 start ecosystem.config.cjs`）。令牌留空自动生成到 `data/internal-token.json` |
@@ -334,6 +334,7 @@ Linux 上的差异：`#换头像` 的图片裁剪由 ImageMagick 完成（instal
 - **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
 - **代码/文件 agent 工具**（`agentCodeTools.js`，移植自 Neruva Code，仅所有者）：`read_file` / `write_file` / `edit_file` / `glob` / `grep` / `run_bash` / `read_background` / `web_fetch` / `todo_write` / `repo_map`，与原有小钠工具**并入同一张 `AGENT_TOOLS`**（工具名不冲突、目录摘要齐全）。`write_file` / `edit_file` 与高风险 bash（git push/reset、rm -r、sudo 等）走审批门控；毁灭性命令（rm -rf /、mkfs、dd、shutdown、fork bomb 等）直接拦截；`web_fetch` 拒绝本机与内网地址。
 - **富媒体发送 & 主动消息**（`mediaSegments.js` + `AGENT_TOOLS`）：AI 可用 `send_face`（QQ 小黄脸表情）、`send_image`（图片/表情包）、`send_video`（视频）、`send_file`（文件）、`send_forward`（合并转发聊天记录，最多 30 条）真正把内容发到当前会话；**发不发由模型自己判断，不再按身份卡**（觉得不合适就直接说不发）。`send_message` 可跨会话带话（给别的人/群发一条纯文本，如「叫一下某某」「带句话」），同样由模型判断，来意不当可以拒绝；同一会话 10 分钟最多 3 条。`notify_owner` 可主动私聊主人/主人档（管理员及以上）。本地媒体只能从 `media/`、`web/assets/`、`data/media/`、`data/maps/`、`data/mcbot/` 读取（防止把 `.env` 等本机文件发出去），图片/文件上限 10MB、视频 20MB，更大请用公开 URL。好友申请默认交给 AI 判断（`answer_request` 同意或 `notify_owner` 主动询问主人）。
+- **会话排队 & 上下文压缩**（`index.js` + `contextCompress.js`）：同一会话同一时刻只跑一轮；运行期间来的消息（**同一个人的也算**）留在收件箱，按到达顺序一条一条处理，不会再半路塞进正在跑的对话。聊久了上下文快满时（`ai.contextChars`，默认 24000 字符，0=关闭），先把较早的对话交给模型压成要点塞进 system 的【更早对话摘要】，只保留最近几条原文（`ai.contextKeep`，默认 12）；摘要失败退化成「较早部分已省略」，整轮取消则直接中止。
 - **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 
 ---

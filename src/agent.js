@@ -959,11 +959,9 @@ function raceAbort(promise, signal) {
  * @param {number} [opts.maxSteps] 最多循环几步（防止死循环），默认 24
  * @param {Function} [opts.onTool] 每次调用工具时的回调（日志用）
  * @param {Function} [opts.onToolResult] 每次拿到工具结果时的回调 (name, text, ok)（日志用）
- * @param {Function} [opts.steer]  引导：每次请求模型前调用，返回期间用户新发的消息（[{role,content}]），
- *                                 直接追加进当前对话——正常 agent 的 steering，而不是排队等下一轮。
  * @returns {Promise<string>} 模型最终的文字回复
  */
-export async function runAgentLoop({ messages, tools, chat, ctx, maxSteps = 24, onTool, onToolResult, signal, steer }) {
+export async function runAgentLoop({ messages, tools, chat, ctx, maxSteps = 24, onTool, onToolResult, signal }) {
   // AI 自己中途发出去的话（唱歌/图片/旁白，由 ctx.noteSent 收集进 ctx.ownSaid）：
   // 下一次请求模型前回灌成 assistant 消息，让它知道自己已经发过什么，别重复或自相矛盾。
   const drainSaid = () => {
@@ -973,39 +971,17 @@ export async function runAgentLoop({ messages, tools, chat, ctx, maxSteps = 24, 
     if (said) messages.push({ role: 'assistant', content: said });
   };
 
-  // 引导：模型正在思考/跑工具时用户又发消息，不打断当前请求（模型调用无法中途插话），
-  // 而是赶在下一次请求模型前把它追加成新的 user 消息，让模型把最新输入一起考虑。
-  const pullSteer = async () => {
-    if (!steer) return 0;
-    throwIfAborted(signal);
-    const extra = await raceAbort(Promise.resolve(steer()), signal);
-    if (!Array.isArray(extra)) return 0;
-    let n = 0;
-    for (const m of extra) {
-      if (m && m.role && m.content) {
-        messages.push(m);
-        n += 1;
-      }
-    }
-    return n;
-  };
+  // 引导已取消：会话侧改回「排队式」——运行中来的新消息留在收件箱，等这一轮结束再按到达顺序处理，
+  // 不再半路塞进当前对话（模型每轮看到一个完整、稳定的输入）。
 
   let toolFailed = false
 
   for (let step = 0; step < maxSteps; step += 1) {
     throwIfAborted(signal);
-    await pullSteer();
     drainSaid();
     const msg = await raceAbort(chat({ messages, tools }), signal);
     const calls = msg && msg.tool_calls;
     if (!calls || !calls.length) {
-      // 模型刚要给出最终答复，用户又发来了新消息：这份回答已经过时，
-      // 先把它记进对话，补上新消息后再让模型重答一轮（而不是回一句没看到新消息的话）。
-      const late = await pullSteer();
-      if (late) {
-        if (msg && msg.content) messages.push({ role: 'assistant', content: msg.content });
-        continue;
-      }
       const text = (msg && msg.content) || '';
       // 工具失败后模型什么都没说：不能让它悄悄吞掉，逼它用一句话把失败告诉用户
       if (!String(text).trim() && toolFailed) {
@@ -1052,7 +1028,6 @@ export async function runAgentLoop({ messages, tools, chat, ctx, maxSteps = 24, 
   // 步数用完但工具结果还没被模型消化：禁用工具再来一轮，让它基于结果作答，而不是直接吞掉
   try {
     throwIfAborted(signal);
-    await pullSteer();
     drainSaid();
     const final = await raceAbort(chat({ messages, tools: [] }), signal);
     return (final && final.content) || '';
@@ -1095,10 +1070,9 @@ export function decideSkip(reply, allowSkip, usedTool) {
  * @param {boolean} [opts.allowSkip] 是否允许用【REPLY:是】判定"这条不接"
  * @param {Function} [opts.onTool] 工具调用回调（日志用）
  * @param {Function} [opts.onToolResult] 工具结果回调 (name, text, ok)（日志用）
- * @param {Function} [opts.steer] 引导回调：每次请求模型前拉取用户新消息（见 runAgentLoop）
  * @returns {Promise<{reply:string, wantVoice:boolean, skip:boolean}>}
  */
-export async function runAgentReply({ messages, tools = [], chat, ctx = {}, maxSteps = 24, allowSkip = false, onTool, onToolResult, signal, steer }) {
+export async function runAgentReply({ messages, tools = [], chat, ctx = {}, maxSteps = 24, allowSkip = false, onTool, onToolResult, signal }) {
   let usedTool = false;
   const raw = await runAgentLoop({
     messages,
@@ -1108,7 +1082,6 @@ export async function runAgentReply({ messages, tools = [], chat, ctx = {}, maxS
     maxSteps,
     signal,
     onToolResult,
-    steer,
     // 调过工具 = 明确在办事，即使没写【REPLY:是】也不能被跳过（见 decideSkip）
     onTool: (name, args) => { usedTool = true; if (onTool) onTool(name, args); },
   });

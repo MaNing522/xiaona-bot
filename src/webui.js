@@ -425,17 +425,22 @@ function readBody(req) {
 }
 
 // ---------- 全局设置的取值校正（AI / 记忆） ----------
-/** AI 段：思考开关、思考强度白名单、上下文 5~100 条、温度 0~2 */
+/** AI 段：思考开关、思考强度白名单、上下文 5~100 条、上下文压缩阈值/保留条数、温度 0~2 */
 function normalizeAi(raw) {
   const a = raw && typeof raw === 'object' ? raw : {};
   const effort = String(a.reasoningEffort || 'auto').trim().toLowerCase();
   const temp = Number(a.temperature);
   const ctx = Number(a.contextMessages);
   const runSec = Number(a.runTimeoutSec);
+  const ctxChars = Number(a.contextChars);
+  const ctxKeep = Number(a.contextKeep);
   return {
     thinking: a.thinking !== false,
     reasoningEffort: ['auto', 'low', 'high', 'max'].includes(effort) ? effort : 'auto',
     contextMessages: Number.isFinite(ctx) ? Math.min(100, Math.max(5, Math.round(ctx))) : 40,
+    // 0 = 关闭上下文压缩；其余夹到 200000 字符以内
+    contextChars: Number.isFinite(ctxChars) ? Math.min(200000, Math.max(0, Math.round(ctxChars))) : 24000,
+    contextKeep: Number.isFinite(ctxKeep) ? Math.min(60, Math.max(4, Math.round(ctxKeep))) : 12,
     temperature: Number.isFinite(temp) ? Math.min(2, Math.max(0, temp)) : 0.7,
     runTimeoutSec: Number.isFinite(runSec) ? Math.min(600, Math.max(30, Math.round(runSec))) : 120,
   };
