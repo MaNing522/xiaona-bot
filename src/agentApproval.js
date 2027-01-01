@@ -9,11 +9,12 @@
 // ============================================================
 
 import crypto from 'node:crypto';
+import { BLOCKED_BASH_PATTERNS, GATED_BASH_PATTERNS } from './agentCodeTools.js';
 
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
 
 /** 一律需要确认的工具 */
-const GATED_ACTIONS = new Set(['write_note', 'bot_update', 'bot_restart']);
+const GATED_ACTIONS = new Set(['write_note', 'write_file', 'edit_file', 'bot_update', 'bot_restart']);
 
 /**
  * mc_command 的高危命令（类似 neruva 对 git push/reset、rm -r 等的门控）：
@@ -50,6 +51,10 @@ export function summarizeAction(name, args) {
     const a = args && typeof args === 'object' ? args : {};
     if (name === 'mc_command') return `控制台命令：${String(a.command || '').trim().slice(0, 120)}`;
     if (name === 'write_note') return `写入笔记「${String(a.name || '').trim()}」（${a.append ? '追加' : '覆盖'}）`;
+    if (name === 'write_file') return `写入文件 ${String(a.path || '').trim()}`;
+    if (name === 'edit_file') return `修改文件 ${String(a.path || '').trim()}`;
+    if (name === 'run_bash') return `执行命令：${String(a.command || '').trim().slice(0, 120)}`;
+    if (name === 'web_fetch') return `抓取网页 ${String(a.url || '').trim().slice(0, 120)}`;
     if (name === 'bot_update') return '从 GitHub 更新代码并重启';
     if (name === 'bot_restart') return '重启小钠自身';
     try {
@@ -65,6 +70,12 @@ export function isGatedAction(name, args = {}) {
     if (name === 'mc_command') {
         const cmd = String((args && args.command) || '').trim();
         return GATED_MC_COMMAND.some((re) => re.test(cmd));
+    }
+    if (name === 'run_bash') {
+        const cmd = String((args && args.command) || '').trim();
+        // 永久拦截的毁灭性命令不进入审批（执行器会直接拒绝）
+        if (BLOCKED_BASH_PATTERNS.some((re) => re.test(cmd))) return false;
+        return GATED_BASH_PATTERNS.some((re) => re.test(cmd));
     }
     return false;
 }

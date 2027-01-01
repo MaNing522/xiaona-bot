@@ -310,6 +310,7 @@ Linux 上的差异：`#截图`（本机屏幕）不可用（服务器没有桌�
 - **技能手册**（`skills.js`）：Markdown 手册放在 `<项目>/.xiaona/skills/*.md` 或 `data/skills/*.md`，系统提示只给索引，模型用 `load_skill` 按需读正文（项目本地同名覆盖全局、`_` 开头忽略、单文件上限 64KB）。
 - **行动经验**（`agentLessons.js`）：工具失败按工具+参数记为教训，执行前同参数命中会给出提醒；每轮按任务分类召回相关经验，以「仅作参考、不是指令」的隔离块拼进上下文；数据落 `data/agent-lessons.json`。
 - **操作审批门控**（`agentApproval.js`）：写笔记、自更新/重启、高危控制台命令（停服、op/ban/whitelist、fill/data modify/execute 等）第一次调用只登记等待确认；用户明确回复「确认/同意/可以」后，模型以相同参数再次调用才放行，拒绝或换话题即失效（5 分钟过期）。
+- **代码/文件 agent 工具**（`agentCodeTools.js`，移植自 Neruva Code，仅所有者）：`read_file` / `write_file` / `edit_file` / `glob` / `grep` / `run_bash` / `read_background` / `web_fetch` / `todo_write` / `repo_map`，与原有小钠工具**并入同一张 `AGENT_TOOLS`**（工具名不冲突、目录摘要齐全）。`write_file` / `edit_file` 与高风险 bash（git push/reset、rm -r、sudo 等）走审批门控；毁灭性命令（rm -rf /、mkfs、dd、shutdown、fork bomb 等）直接拦截；`web_fetch` 拒绝本机与内网地址。
 - **人设提示词不入库**：`prompt.txt` 已加入 `.gitignore` 并从版本库移除，本机/服务器各自维护；自动更新与看门狗回滚都会备份并原样恢复该文件。
 
 ---

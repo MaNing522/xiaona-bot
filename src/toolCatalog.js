@@ -47,6 +47,16 @@ export const TOOL_SUMMARIES = {
     answer_request: '同意或拒绝一条待处理的好友申请 / 进群申请 / 群邀请',
     tool_describe: '查看某个可用工具的完整说明与参数结构（系统提示里只列工具名和一行摘要）',
     load_skill: '加载一个已安装的技能手册（技能索引在系统提示中，按名称获取完整步骤）',
+    read_file: '读取本地文件内容（最多前 5000 字符）；改动文件前先用它核对原文',
+    write_file: '创建或覆盖本地文件（写入前需要用户确认）',
+    edit_file: '对文件做精确文本替换（old 必须唯一匹配；修改前需要用户确认）',
+    glob: '按通配符查找项目文件（如 src/**/*.js），最多 200 个',
+    grep: '按正则搜索项目文本，支持 files/content/count 三种输出模式',
+    run_bash: '在项目根目录执行 shell 命令（默认 30 秒超时；可后台运行并用 read_background 取输出）。毁灭性命令直接拦截，高风险命令需用户确认',
+    read_background: '读取 run_bash 后台任务的输出与运行状态',
+    web_fetch: '抓取公开网页/接口正文（HTML 去标签，最多 5000 字；拒绝本机与内网地址）',
+    todo_write: '维护多步骤任务的待办清单（仅记录，不自动执行）',
+    repo_map: '生成项目代码大纲（文件与函数/类符号列表），看新代码库先用它',
 };
 
 function firstSentence(text) {

@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { AGENT_TOOLS, toolsForRole, runAgentLoop } from '../src/agent.js';
 import { buildToolPrompt } from '../src/promptTools.js';
-import { renderToolIndex, describeTool } from '../src/toolCatalog.js';
+import { renderToolIndex, describeTool, TOOL_SUMMARIES } from '../src/toolCatalog.js';
 import { listSkills, loadSkill, skillsPreamble, summaryOf } from '../src/skills.js';
 import {
   classifyTask, inferApp, rememberStep, rememberTaskEnd, recallLessons,
@@ -15,6 +15,10 @@ import {
   isGatedAction, consumeApproval, hasPendingApproval, resetApprovals,
   isAffirmative, isNegative, userTextOf, clearPendingApproval,
 } from '../src/agentApproval.js';
+import {
+  readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool,
+  readBackgroundTool, webFetchTool, todoWriteTool, repoMapTool,
+} from '../src/agentCodeTools.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'xn-agent-design-'));
 
@@ -66,6 +70,90 @@ describe('工具目录（按需披露）', () => {
     expect(p).not.toContain('mc_command');
     expect(p).not.toContain('write_note');
     expect(p).toContain('需要查看某个工具的完整说明或参数结构时');
+  });
+});
+
+describe('原有工具与代码 agent 工具合并', () => {
+  const names = (role) => toolsForRole(role).map((t) => t.function.name);
+
+  it('工具名不重复，且每个工具都有目录摘要', () => {
+    const all = AGENT_TOOLS.map((t) => t.function.name);
+    expect(new Set(all).size).toBe(all.length);
+    for (const n of all) expect(typeof TOOL_SUMMARIES[n]).toBe('string');
+  });
+
+  it('所有者同时拿到原有工具与 neruva 代码工具，其他身份看不到文件/命令工具', () => {
+    const owner = names('owner');
+    expect(owner).toEqual(expect.arrayContaining([
+      // 原有小钠工具
+      'web_search', 'mc_status', 'remember', 'write_note', 'mc_command',
+      // 新增代码 agent 工具
+      'read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash',
+      'read_background', 'web_fetch', 'todo_write', 'repo_map', 'tool_describe', 'load_skill',
+    ]));
+    for (const role of ['guest', 'authorized', 'admin', 'master']) {
+      const list = names(role);
+      for (const n of ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'web_fetch', 'repo_map']) {
+        expect(list).not.toContain(n);
+      }
+    }
+    expect(names('guest')).toContain('web_search');
+    expect(names('guest')).toContain('todo_write');
+  });
+
+  it('所有者提示词同时列出原有工具与代码工具', () => {
+    const p = buildToolPrompt({ role: 'owner' });
+    expect(p).toContain('read_file');
+    expect(p).toContain('run_bash');
+    expect(p).toContain('mc_command');
+    expect(p).toContain('write_note');
+    // 普通用户看不到代码工具
+    const g = buildToolPrompt({ role: 'guest' });
+    expect(g).not.toContain('read_file');
+    expect(g).not.toContain('run_bash');
+  });
+});
+
+describe('代码 agent 动作工具', () => {
+  it('读写 / 精确编辑文件（old 必须唯一）', () => {
+    const dir = tmp();
+    writeFileTool('a.txt', 'hello world', dir);
+    expect(readFileTool('a.txt', dir).content).toBe('hello world');
+    expect(editFileTool('a.txt', 'hello', 'hi', dir).ok).toBe(true);
+    expect(readFileTool('a.txt', dir).content).toBe('hi world');
+    expect(() => editFileTool('a.txt', '不存在', 'x', dir)).toThrow(/找不到/);
+    writeFileTool('dup.txt', 'aa bb aa', dir);
+    expect(() => editFileTool('dup.txt', 'aa', 'cc', dir)).toThrow(/匹配到 2 处/);
+  });
+
+  it('glob / grep / repo_map 在临时目录工作', () => {
+    const dir = tmp();
+    writeFileTool('src/demo.js', 'export function hello() { return 1; }\nclass Foo {}\n', dir);
+    writeFileTool('src/readme.md', 'hello 文档\n', dir);
+    expect(globTool('**/*.js', '.', dir).paths.join('\n')).toContain('demo.js');
+    const gr = grepTool('hello', { dir: '.', cwd: dir, output_mode: 'files' });
+    expect(gr.matches).toContain('demo.js');
+    const rm = repoMapTool('.', { cwd: dir });
+    expect(rm.summary).toContain('hello');
+    expect(rm.summary).toContain('Foo');
+  });
+
+  it('run_bash 正常执行、拦截毁灭性命令、拒绝未知后台任务；todo_write 规范化', () => {
+    const dir = tmp();
+    const r = runBashTool('echo hello-agent', { cwd: dir });
+    expect(r.ok).toBe(true);
+    expect(r.stdout).toContain('hello-agent');
+    expect(() => runBashTool('rm -rf /', { cwd: dir })).toThrow(/危险模式/);
+    expect(() => readBackgroundTool('bg_nope')).toThrow(/未知的后台任务/);
+    const t = todoWriteTool([{ content: '写测试', status: 'in_progress' }, { id: 'x', content: '跑测试' }]);
+    expect(t.n).toBe(2);
+    expect(t.items[0].status).toBe('in_progress');
+    expect(t.items[1].status).toBe('pending');
+  });
+
+  it('web_fetch 拒绝本机/内网地址', async () => {
+    await expect(webFetchTool('http://127.0.0.1:3100/internal/health')).rejects.toThrow(/本机|内网/);
+    await expect(webFetchTool('ftp://example.com/x')).rejects.toThrow(/http/);
   });
 });
 
@@ -197,14 +285,21 @@ describe('行动经验 / 教训（agentLessons）', () => {
 describe('审批门控（agentApproval）', () => {
   afterEach(() => resetApprovals());
 
-  it('高风险动作识别：写笔记 / 更新重启 / 高危控制台命令', () => {
+  it('高风险动作识别：写文件/笔记 / 更新重启 / 高危控制台命令 / 高风险 bash', () => {
     expect(isGatedAction('write_note', { name: 'a', content: 'b' })).toBe(true);
+    expect(isGatedAction('write_file', { path: 'a.txt', content: 'b' })).toBe(true);
+    expect(isGatedAction('edit_file', { path: 'a.txt', old: 'a', new: 'b' })).toBe(true);
     expect(isGatedAction('bot_update', {})).toBe(true);
     expect(isGatedAction('bot_restart', {})).toBe(true);
     expect(isGatedAction('mc_command', { command: 'stop' })).toBe(true);
     expect(isGatedAction('mc_command', { command: 'op Steve' })).toBe(true);
     expect(isGatedAction('mc_command', { command: 'data modify entity @e' })).toBe(true);
     expect(isGatedAction('mc_command', { command: 'time set day' })).toBe(false);
+    expect(isGatedAction('run_bash', { command: 'git push origin main' })).toBe(true);
+    expect(isGatedAction('run_bash', { command: 'rm -r /tmp/foo' })).toBe(true);
+    expect(isGatedAction('run_bash', { command: 'npm test' })).toBe(false);
+    // 毁灭性命令走执行器直接拦截，不进入审批（不会先问用户再拒绝）
+    expect(isGatedAction('run_bash', { command: 'sudo rm -rf /' })).toBe(false);
     expect(isGatedAction('web_search', { query: 'x' })).toBe(false);
   });
 

@@ -14,6 +14,10 @@ import { describeTool } from './toolCatalog.js';
 import { loadSkill } from './skills.js';
 import { isGatedAction, requestApproval, consumeApproval, summarizeAction } from './agentApproval.js';
 import { checkActionSafety, rememberStep } from './agentLessons.js';
+import {
+  readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool, readBackgroundTool,
+  webFetchTool, todoWriteTool, repoMapTool,
+} from './agentCodeTools.js';
 
 /** 身份高低（数值越大越高） */
 export const ROLE_RANK = { guest: 0, authorized: 1, admin: 2, master: 3, owner: 4 };
@@ -512,6 +516,223 @@ export const AGENT_TOOLS = [
       },
     },
     run: async (args, ctx) => ctx.requests.answer(args.target, args.approve, args.reason),
+  },
+  // ---------- 代码 / 文件类 agent 工具（移植自 neruva-control 的 Neruva Code） ----------
+  // 仅所有者可用（能读项目源码与 .env、执行命令）；写文件/改文件与高风险命令走审批门控。
+  {
+    minRole: 'owner',
+    function: {
+      name: 'read_file',
+      description: '读取本地文件内容（最多返回前 5000 字符）。相对路径按项目根目录解析。修改任何文件前必须先 read_file 核对原文。',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: '文件路径（相对项目根，或绝对路径）' } },
+        required: ['path'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = readFileTool(String(args.path || ''), cwd);
+      return `文件：${r.path}（${r.n_bytes} 字节${r.truncated ? '，仅显示前 5000 字符' : ''}）\n${r.content}`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'write_file',
+      description: '创建或覆盖一个本地文件（需要用户确认后才执行）。会提示模型先向用户说明并等待“确认”。目录不存在会自动创建。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件路径（相对项目根，或绝对路径）' },
+          content: { type: 'string', description: '要写入的完整文本内容' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = writeFileTool(String(args.path || ''), String(args.content ?? ''), cwd);
+      return `已写入 ${r.path}（${r.wrote_bytes} 字节）`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'edit_file',
+      description: '对文件做精确文本替换（需要用户确认后才执行）。old 必须在文件里只出现一次；不唯一或找不到会失败，需要提供更多上下文或先 read_file。',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件路径' },
+          old: { type: 'string', description: '要被替换的原文（必须唯一匹配）' },
+          new: { type: 'string', description: '替换后的新文本' },
+        },
+        required: ['path', 'old', 'new'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = editFileTool(String(args.path || ''), String(args.old ?? ''), String(args.new ?? ''), cwd);
+      return `已修改 ${r.edited}（${r.delta_bytes >= 0 ? '+' : ''}${r.delta_bytes} 字节）`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'glob',
+      description: "按通配符找文件，例如 'src/**/*.js' 或 '*.md'（最多返回 200 个）。",
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: 'glob 模式，如 src/**/*.js' },
+          dir: { type: 'string', description: '搜索目录（可选，默认项目根）' },
+        },
+        required: ['pattern'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = globTool(String(args.pattern || ''), String(args.dir || '.'), cwd);
+      if (!r.n_matches) return '没有匹配的文件。';
+      return `匹配 ${r.n_matches} 个文件${r.truncated ? '（已截断）' : ''}：\n${r.paths.join('\n')}`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'grep',
+      description: '在项目里按正则搜索文本。output_mode：files（只列文件）/ content（带行号内容）/ count（每文件命中数）。适合先定位再 read_file。',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: '正则表达式' },
+          glob: { type: 'string', description: '文件名过滤（可选，如 *.js）' },
+          dir: { type: 'string', description: '搜索目录（可选，默认项目根）' },
+          output_mode: { type: 'string', description: 'files | content | count（默认 files）' },
+        },
+        required: ['pattern'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = grepTool(String(args.pattern || ''), {
+        dir: String(args.dir || '.'),
+        glob: String(args.glob || ''),
+        output_mode: String(args.output_mode || 'files'),
+        cwd,
+      });
+      return `搜索「${String(args.pattern || '')}」（${r.output_mode}，${r.n_lines} 条）：\n${r.matches || '（无匹配）'}`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'run_bash',
+      description: '在项目根目录执行一条 shell 命令（默认 30 秒超时）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；git push/reset、rm -r、sudo 等高风险命令需要用户确认。',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: 'shell 命令' },
+          background: { type: 'boolean', description: '是否后台运行（默认 false）' },
+        },
+        required: ['command'],
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = runBashTool(String(args.command || ''), { background: args.background === true, cwd });
+      if (r.background) return `已在后台启动：task_id=${r.task_id}（用 read_background 查看输出）`;
+      const parts = [`退出码：${r.returncode}`];
+      if (r.stdout) parts.push(`stdout:\n${r.stdout}`);
+      if (r.stderr) parts.push(`stderr:\n${r.stderr}`);
+      if (!r.stdout && !r.stderr) parts.push('（没有输出）');
+      return parts.join('\n');
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'read_background',
+      description: '读取 run_bash background:true 启动的后台任务输出（最近若干行）与运行状态。',
+      parameters: {
+        type: 'object',
+        properties: {
+          task_id: { type: 'string', description: 'run_bash 返回的 task_id' },
+          tail_lines: { type: 'number', description: '查看最后多少行（默认 50，最多 200）' },
+        },
+        required: ['task_id'],
+      },
+    },
+    run: async (args) => {
+      const r = readBackgroundTool(String(args.task_id || ''), Number(args.tail_lines) || 50);
+      return `[${r.task_id}] ${r.running ? '运行中' : `已结束（退出码 ${r.returncode}）`}\n${r.tail || '（暂无输出）'}`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'web_fetch',
+      description: '抓取一个公开网页/接口的正文（HTTP/HTTPS，最多返回 5000 字；HTML 会去掉脚本样式与标签）。本机与内网地址会被拒绝。需要搜索实时信息时仍优先用 web_search。',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string', description: '要抓取的 http(s) 地址' } },
+        required: ['url'],
+      },
+    },
+    run: async (args) => {
+      const r = await webFetchTool(String(args.url || '').trim());
+      return `URL: ${r.url}\nHTTP ${r.status}（${r.content_type}）${r.truncated ? '（已截断到 5000 字）' : ''}\n${r.text}`;
+    },
+  },
+  {
+    minRole: 'guest',
+    function: {
+      name: 'todo_write',
+      description: '为多步骤任务维护一个待办清单（仅记录当前任务的步骤与进度，不会自动执行）。status 可选 pending / in_progress / completed。',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                content: { type: 'string' },
+                status: { type: 'string' },
+              },
+              required: ['content'],
+            },
+          },
+        },
+        required: ['items'],
+      },
+    },
+    run: async (args) => {
+      const r = todoWriteTool(args.items);
+      const lines = r.items.map((it) => `- [${it.status}] ${it.content}`).join('\n');
+      return `已更新任务清单（${r.n} 项）：\n${lines || '（空）'}`;
+    },
+  },
+  {
+    minRole: 'owner',
+    function: {
+      name: 'repo_map',
+      description: '生成项目代码大纲：列出文件与函数/类符号（每个文件一行符号），在新代码库里先看它比盲读文件更快。',
+      parameters: {
+        type: 'object',
+        properties: {
+          dir: { type: 'string', description: '目录（可选，默认项目根）' },
+          max_files: { type: 'number', description: '最多扫描多少文件（默认 60，最多 200）' },
+        },
+      },
+    },
+    run: async (args, ctx) => {
+      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const r = repoMapTool(String(args.dir || '.'), { maxFiles: Number(args.max_files) || 60, cwd });
+      return `项目大纲（${r.n_files} 个文件，${r.n_symbols} 个符号${r.truncated ? '，已截断' : ''}）：\n${r.summary || '（没找到识别到的符号）'}`;
+    },
   },
   {
     // 工具目录按需披露：系统提示只列一行摘要，完整说明用本工具查（neruva-control 同款设计）
