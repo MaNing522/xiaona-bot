@@ -55,7 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   GET  /bridge/status   版本、玩家数、开关、封禁来源 / Plan 可用性
  */
 public class BridgeServer {
-    private static final long HEARTBEAT_MS = 10_000L;
+    // 事件流心跳：原来 10 秒，但简幻欢线路/防护在空闲 15~20 秒左右会掐掉 HTTP 长连接，
+    // 心跳刚好压在边缘时 SSE 每次连上十几秒就断、机器人抓数据超时。改成 3 秒保活。
+    private static final long HEARTBEAT_MS = 3_000L;
     private static final int MAX_BODY = 64 * 1024;
     private static final int MAX_TEXT = 2000;
     private static final int MAX_TARGETS = 64;
