@@ -17,7 +17,7 @@ import {
 } from '../src/agentApproval.js';
 import {
   readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool,
-  readBackgroundTool, webFetchTool, todoWriteTool, repoMapTool,
+  readBackgroundTool, webFetchTool, todoWriteTool, repoMapTool, MAX_BASH_TIMEOUT_MS,
 } from '../src/agentCodeTools.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'xn-agent-design-'));
@@ -149,6 +149,28 @@ describe('代码 agent 动作工具', () => {
     expect(t.n).toBe(2);
     expect(t.items[0].status).toBe('in_progress');
     expect(t.items[1].status).toBe('pending');
+  });
+
+  it('run_bash 超时可调，且被夹在 1s~300s 之间', () => {
+    const dir = tmp();
+    // 传进来的超时会被夹紧：0.01s 抬到 1s，一小时压到 300s（都不该抛错）
+    expect(runBashTool('echo ok', { cwd: dir, timeoutMs: 1 }).ok).toBe(true);
+    expect(runBashTool('echo ok', { cwd: dir, timeoutMs: 6 * 60 * 60 * 1000 }).ok).toBe(true);
+    expect(MAX_BASH_TIMEOUT_MS).toBe(300_000);
+  });
+
+  it('所有者在聊天里能看到 run_bash 这批工具（终端链路本身是通的）', () => {
+    const names = toolsForRole('owner').map((t) => t.function.name);
+    for (const n of ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'read_background']) {
+      expect(names).toContain(n);
+    }
+    // 普通用户看不到，免得人人能跑命令
+    const guestNames = toolsForRole('guest').map((t) => t.function.name);
+    expect(guestNames).not.toContain('run_bash');
+    // 真跑一次，证明给模型的不只是名字
+    const bash = AGENT_TOOLS.find((t) => t.function.name === 'run_bash');
+    const out = bash.run({ command: 'echo from-chat' }, {});
+    return expect(out).resolves.toContain('from-chat');
   });
 
   it('web_fetch 拒绝本机/内网地址', async () => {

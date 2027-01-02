@@ -528,19 +528,25 @@ export const AGENT_TOOLS = [
     minRole: 'owner',
     function: {
       name: 'run_bash',
-      description: '在项目根目录执行一条 shell 命令（默认 30 秒超时）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；git push/reset、rm -r、sudo 等高风险命令需要用户确认。',
+      description: '在项目根目录执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；git push/reset、rm -r、sudo 等高风险命令需要用户确认。',
       parameters: {
         type: 'object',
         properties: {
           command: { type: 'string', description: 'shell 命令' },
           background: { type: 'boolean', description: '是否后台运行（默认 false）' },
+          timeout_sec: { type: 'number', description: '超时秒数（默认 30，最多 300）；装依赖、跑测试这类慢命令自己调大' },
         },
         required: ['command'],
       },
     },
     run: async (args, ctx) => {
       const cwd = (ctx && ctx.codeCwd) || undefined;
-      const r = runBashTool(String(args.command || ''), { background: args.background === true, cwd });
+      const sec = Number(args.timeout_sec) || 0;
+      const r = runBashTool(String(args.command || ''), {
+        background: args.background === true,
+        cwd,
+        ...(sec > 0 ? { timeoutMs: sec * 1000 } : {}),
+      });
       if (r.background) return `已在后台启动：task_id=${r.task_id}（用 read_background 查看输出）`;
       const parts = [`退出码：${r.returncode}`];
       if (r.stdout) parts.push(`stdout:\n${r.stdout}`);

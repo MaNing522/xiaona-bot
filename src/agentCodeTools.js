@@ -17,6 +17,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { ROOT } from './paths.js';
 
 export const DEFAULT_BASH_TIMEOUT_MS = 30_000;
+/** run_bash 允许的最大超时：装依赖、跑测试这类慢命令要留够时间 */
+export const MAX_BASH_TIMEOUT_MS = 300_000;
 export const MAX_READ_CHARS = 5000;
 export const MAX_GREP_CHARS = 3000;
 export const MAX_WEB_TEXT = 5000;
@@ -198,6 +200,7 @@ const bgOutputs = new Map();
 export function runBashTool(command, { background = false, cwd = ROOT, timeoutMs = DEFAULT_BASH_TIMEOUT_MS } = {}) {
   const cmd = String(command || '').trim();
   if (!cmd) throw new Error('需要提供 command');
+  const limitMs = Math.min(MAX_BASH_TIMEOUT_MS, Math.max(1_000, Number(timeoutMs) || DEFAULT_BASH_TIMEOUT_MS));
   for (const pat of BLOCKED_BASH_PATTERNS) {
     if (pat.test(cmd)) throw new Error(`已拒绝：命令匹配危险模式 ${pat}`);
   }
@@ -227,12 +230,12 @@ export function runBashTool(command, { background = false, cwd = ROOT, timeoutMs
   const res = spawnSync(cmd, {
     shell: true,
     cwd,
-    timeout: timeoutMs,
+    timeout: limitMs,
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,
   });
   if (res.error) {
-    if (res.error.code === 'ETIMEDOUT' || res.signal === 'SIGTERM') throw new Error(`bash 超时 ${Math.round(timeoutMs / 1000)}s`);
+    if (res.error.code === 'ETIMEDOUT' || res.signal === 'SIGTERM') throw new Error(`bash 超时 ${Math.round(limitMs / 1000)}s`);
     throw new Error(`bash 执行失败：${res.error.message}`);
   }
   return {

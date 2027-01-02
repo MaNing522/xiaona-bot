@@ -149,6 +149,12 @@ function logFeatureStates() {
     const bt = getBridgeTarget();
     logger.info(`   MC 服务器桥    ${on(isMcConfigured())}${isMcConfigured() ? `  ${bt.base}（模式 ${bt.mode || 'env'}）` : `  模式 ${bt.mode || 'env'} 未配置`}`);
     logger.info(`   主人专属功能   ${on(OWNER_ENABLED)}${OWNER_ENABLED ? '' : '  缺 BOT_OWNER / BOT_OWNER_BACKUP，授权/审批等不可用'}`);
+    // 代码 / 终端工具只有所有者能用：这里直接打出「谁被认成所有者、能看到哪几个工具」，
+    // 以后「小钠说它跑不了命令」时先看这一行就知道是身份没认出来还是工具真没开。
+    const ownerQq = perm.getOwner();
+    const codeToolNames = ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'read_background', 'web_fetch', 'repo_map'];
+    const codeTools = toolsForRole('owner').map((t) => t.function.name).filter((n) => codeToolNames.includes(n));
+    logger.info(`   代码/终端工具  ${on(codeToolNames.every((n) => codeTools.includes(n)))}${ownerQq ? `  所有者 ${ownerQq}，${codeTools.length} 个工具` : '  缺 BOT_OWNER，所有人都用不了（会被当成普通用户）'}`);
     const wordCount = librarySize();
     logger.info(`   敏感词过滤     ${on(cfg.filter.enabled !== false && wordCount > 0)}  内置 ${wordCount} 条${wordCount ? '' : '（词库缺失，转发不会过滤）'}`);
 }
