@@ -197,18 +197,27 @@ export function grepTool(pattern, { dir = '.', glob = '', output_mode = 'files',
 // 后台 bash 输出缓冲：taskId -> {running, returncode, lines}
 const bgOutputs = new Map();
 
-export function runBashTool(command, { background = false, cwd = ROOT, timeoutMs = DEFAULT_BASH_TIMEOUT_MS } = {}) {
+export function runBashTool(command, {
+  background = false, cwd = ROOT, timeoutMs = DEFAULT_BASH_TIMEOUT_MS, env, argv,
+} = {}) {
   const cmd = String(command || '').trim();
   if (!cmd) throw new Error('需要提供 command');
   const limitMs = Math.min(MAX_BASH_TIMEOUT_MS, Math.max(1_000, Number(timeoutMs) || DEFAULT_BASH_TIMEOUT_MS));
   for (const pat of BLOCKED_BASH_PATTERNS) {
     if (pat.test(cmd)) throw new Error(`已拒绝：命令匹配危险模式 ${pat}`);
   }
+  // argv：沙盒命令会包一层内核笼子（unshare … chroot …），这时不走 shell；
+  // env：沙盒命令要用清洗过的环境变量，别把进程里的密钥继承下去。
+  const spawnOpts = argv
+    ? { shell: false, cwd, env: env || process.env }
+    : { shell: true, cwd, ...(env ? { env } : {}) };
+  const file = argv ? String(argv[0]) : cmd;
+  const args = argv ? argv.slice(1) : undefined;
   if (background) {
     const taskId = 'bg_' + crypto.randomBytes(4).toString('hex');
     const buf = { running: true, returncode: null, lines: [], startedAt: Date.now() };
     bgOutputs.set(taskId, buf);
-    const child = spawn(cmd, { shell: true, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { ...spawnOpts, stdio: ['ignore', 'pipe', 'pipe'] });
     const push = (chunk) => {
       for (const line of String(chunk).split(/\r?\n/)) {
         if (!line) continue;
@@ -227,9 +236,8 @@ export function runBashTool(command, { background = false, cwd = ROOT, timeoutMs
     }
     return { ok: true, task_id: taskId, background: true, command: cmd.slice(0, 120) };
   }
-  const res = spawnSync(cmd, {
-    shell: true,
-    cwd,
+  const res = spawnSync(file, args, {
+    ...spawnOpts,
     timeout: limitMs,
     encoding: 'utf8',
     maxBuffer: 4 * 1024 * 1024,

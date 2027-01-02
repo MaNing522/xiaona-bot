@@ -43,7 +43,7 @@ export const TOOL_SUMMARIES = {
     edit_file: '对文件做精确文本替换（old 必须唯一匹配）',
     glob: '按通配符查找项目文件（如 src/**/*.js），最多 200 个',
     grep: '按正则搜索项目文本，支持 files/content/count 三种输出模式',
-    run_bash: '在项目根目录执行 shell 命令（默认 30 秒超时；可后台运行并用 read_background 取输出）。毁灭性命令直接拦截，高风险命令需用户确认',
+    run_bash: '在项目根目录执行 shell 命令（默认 30 秒超时；可后台运行并用 read_background 取输出）。毁灭性命令直接拦截，高风险命令需用户确认；沙盒工作区里的命令不需要确认',
     read_background: '读取 run_bash 后台任务的输出与运行状态',
     web_fetch: '抓取公开网页/接口正文（HTML 去标签，最多 5000 字；拒绝本机与内网地址）',
     todo_write: '维护多步骤任务的待办清单（仅记录，不自动执行）',

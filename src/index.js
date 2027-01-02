@@ -20,6 +20,7 @@ import {
 } from './agentApproval.js';
 import { buildToolPrompt } from './promptTools.js';
 import { SANDBOX_DIR, SANDBOX_MAX_BYTES, ensureSandbox, usageBytes } from './sandbox.js';
+import { jailStatus } from './sandboxJail.js';
 import { initRateLimit, acquire } from './rateLimit.js';
 import { startIdleMaintenance } from './idle.js';
 import * as perm from './permission.js';
@@ -161,6 +162,11 @@ function logFeatureStates() {
         ensureSandbox();
         const usedMb = (usageBytes(SANDBOX_DIR) / 1024 / 1024).toFixed(1);
         logger.info(`   普通用户沙盒   [已启用]  ${SANDBOX_DIR}（已用 ${usedMb}MB / 上限 ${(SANDBOX_MAX_BYTES / 1024 / 1024 / 1024).toFixed(1)}GB）`);
+        // 隔离强度：能装上 Linux 内核笼子就报 jail；装不上必须说清楚是"围栏"，别让人以为真关死了
+        const jail = jailStatus(SANDBOX_DIR);
+        logger.info(jail.ok
+            ? '   沙盒隔离       [内核级]  mount ns + chroot + 降权 nobody，命令只能看见 /work'
+            : `   沙盒隔离       [围栏]  ${jail.reason}；命令里禁止现场跑解释器/内联代码`);
     } catch (e) {
         logger.warn('   普通用户沙盒   [未就绪]', e.message);
     }

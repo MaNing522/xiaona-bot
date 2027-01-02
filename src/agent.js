@@ -19,8 +19,9 @@ import {
   webFetchTool, todoWriteTool, repoMapTool,
 } from './agentCodeTools.js';
 import {
-  resolveInSandbox, assertQuota, assertSandboxCommand, ensureSandbox,
+  resolveInSandbox, assertQuota, assertSandboxCommand, ensureSandbox, sandboxEnv, relaxForJail,
 } from './sandbox.js';
+import { jailStatus, jailCommand } from './sandboxJail.js';
 
 /** 身份高低（数值越大越高） */
 export const ROLE_RANK = { guest: 0, authorized: 1, admin: 2, master: 3, owner: 4 };
@@ -476,8 +477,11 @@ export const AGENT_TOOLS = [
     run: async (args, ctx) => {
       const cwd = workCwd(ctx);
       const content = String(args.content ?? '');
-      if (sandboxOf(ctx)) assertQuota(Buffer.byteLength(content, 'utf8'));
-      const r = writeFileTool(confine(String(args.path || ''), ctx), content, cwd);
+      const sb = sandboxOf(ctx);
+      if (sb) assertQuota(Buffer.byteLength(content, 'utf8'));
+      const target = confine(String(args.path || ''), ctx);
+      const r = writeFileTool(target, content, cwd);
+      if (sb) relaxForJail(target, sb);
       return `已写入 ${r.path}（${r.wrote_bytes} 字节）`;
     },
   },
@@ -555,7 +559,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'run_bash',
-      description: '执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；所有者的 git push/reset、rm -r、sudo 等高风险命令需要用户确认；普通用户的工作目录固定在沙盒里，命令里带沙盒外的路径会直接被拒绝。',
+      description: '执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；所有者的 git push/reset、rm -r、sudo 等高风险命令需要用户确认。普通用户的工作目录固定在沙盒里，沙盒内随便折腾（不用等确认），只是命令里带沙盒外的路径会直接被拒绝。',
       parameters: {
         type: 'object',
         properties: {
@@ -570,11 +574,25 @@ export const AGENT_TOOLS = [
       const cwd = workCwd(ctx);
       const sb = sandboxOf(ctx);
       const command = String(args.command || '');
-      if (sb) assertSandboxCommand(command, sb);
+      let argv = null;
+      let env;
+      if (sb) {
+        // 有内核笼子就随便跑（笼子里出不去）；没有就只放行"不生成代码"的命令
+        const jail = jailStatus(sb);
+        assertSandboxCommand(command, sb, { jailed: jail.ok });
+        env = sandboxEnv(sb);
+        if (jail.ok) {
+          const j = jailCommand(command, sb);
+          argv = [j.file, ...j.args];
+          env = j.env;
+        }
+      }
       const sec = Number(args.timeout_sec) || 0;
       const r = runBashTool(command, {
         background: args.background === true,
         cwd,
+        ...(env ? { env } : {}),
+        ...(argv ? { argv } : {}),
         ...(sec > 0 ? { timeoutMs: sec * 1000 } : {}),
       });
       if (r.background) return `已在后台启动：task_id=${r.task_id}（用 read_background 查看输出）`;
@@ -1069,8 +1087,10 @@ async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
     return { ok: true, text: desc };
   }
 
-  // 审批门控：只剩「更新/重启自身」和高危 shell 命令；写文件/改文件已经不再要点头
-  if (ctx && ctx.approvalKey && isGatedAction(name, args)) {
+  // 审批门控：只剩「更新/重启自身」和高危 shell 命令；写文件/改文件已经不再要点头。
+  // 沙盒（ctx.sandbox）里一概不门控：里面本来就只有她那点东西，笼子管着她出不去，
+  // 再让陌生人等她点一遍"确认"纯属折腾——沙盒内她要的最高权限就是"直接做"。
+  if (!sandboxOf(ctx) && ctx && ctx.approvalKey && isGatedAction(name, args)) {
     if (!consumeApproval(ctx.approvalKey, name, args)) {
       requestApproval(ctx.approvalKey, name, args);
       if (onTool) onTool(name, args);
