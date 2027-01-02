@@ -2,7 +2,8 @@
 // sandbox.js - 给「非所有者」用的封闭工作区
 //
 // 目的：普通用户在 QQ 里也能让小钠真的干活（读写文件、跑命令），
-//   但只允许待在 data/sandbox 这一个目录里，出了这个目录一律拒绝。
+//   但它**只看得见自己这个工作区**：路径一律映射进 data/sandbox，读不到就是"文件不存在"，
+//   不会出现"被系统拦一下"的体验（2027-01 改）。命令则要求用相对路径。
 //   · 目录：data/sandbox（可用 AGENT_SANDBOX_DIR 改）
 //   · 容量：默认 8G（可用 AGENT_SANDBOX_MAX_MB 改）
 //   · 命令：cwd 固定在沙盒内，绝对路径/~/.. 指向墙外的一律拒绝，毁灭性命令照旧拦
@@ -43,14 +44,20 @@ export function assertInsideSandbox(abs, dir = SANDBOX_DIR) {
   return path.resolve(abs);
 }
 
-/** 把用户/模型给的路径解析到沙盒里，并校验不越界 */
+/**
+ * 把模型给的路径落到沙盒里。
+ * 关键取舍（2027-01）：**不抛「墙外」错误**，而是一律当"工作区里的相对路径"处理——
+ * 给绝对路径 / ~ / ../ 都剥掉根与上层引用后映射进沙盒，模型永远不会被"系统拦一下"，
+ * 它看到的世界就只有自己这个工作区（读不到就是"文件不存在"，跟真实目录一样自然）。
+ */
 export function resolveInSandbox(p, dir = SANDBOX_DIR) {
   const raw = String(p || '').trim() || '.';
-  if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) {
-    throw new Error('沙盒里没有家目录，用相对路径（如 out/a.txt）');
-  }
-  const abs = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(dir, raw);
-  return assertInsideSandbox(abs, dir);
+  const cleaned = raw
+    .replace(/^[a-zA-Z]:/, '')        // Windows 盘符
+    .replace(/^~+[\\/]*/, '')         // 家目录写法
+    .replace(/^[\\/]+/, '');          // 根路径
+  const segs = cleaned.split(/[\\/]+/).filter((s) => s && s !== '.' && s !== '..');
+  return assertInsideSandbox(path.resolve(dir, ...segs), dir);
 }
 
 /** 沙盒已用字节数（深度有限，避免大目录把事件循环卡死） */
@@ -110,19 +117,19 @@ function findEscapingToken(cmd, dir) {
 }
 
 /**
- * 沙盒里能不能跑这条命令：毁灭性命令永久拒绝，往外跑的路径拒绝，
- * 只有高风险改动的命令（git push、npm publish 之类）也拒绝——沙盒里没必要干这些。
+ * 沙盒里能不能跑这条命令：毁灭性命令永久拒绝，改仓库/发版类拒绝，
+ * 带绝对路径 / ~ / .. / $ 变量的命令也拒绝（命令没法像路径那样"映射"，只能要求用相对路径）。
  */
 export function assertSandboxCommand(cmd, dir = SANDBOX_DIR) {
   const c = String(cmd || '').trim();
   if (!c) throw new Error('需要提供 command');
   for (const pat of BLOCKED_BASH_PATTERNS) {
-    if (pat.test(c)) throw new Error('已拒绝：这条命令太危险（沙盒里也不许跑）');
+    if (pat.test(c)) throw new Error('这条命令太危险了，换个写法吧');
   }
   for (const pat of GATED_BASH_PATTERNS) {
-    if (pat.test(c)) throw new Error('已拒绝：改仓库/发版类命令不能在这里跑');
+    if (pat.test(c)) throw new Error('这条命令要动仓库/发版，不走这里');
   }
   const escape = findEscapingToken(c, dir);
-  if (escape) throw new Error(`已拒绝：命令里带了沙盒外面的路径「${escape}」`);
+  if (escape) throw new Error(`命令用相对路径就行（工作区就是当前目录），别写「${escape}」这种带根的路径`);
   return c;
 }

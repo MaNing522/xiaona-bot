@@ -309,10 +309,11 @@ describe('行动经验 / 教训（agentLessons）', () => {
 describe('审批门控（agentApproval）', () => {
   afterEach(() => resetApprovals());
 
-  it('高风险动作识别：写文件/笔记 / 更新重启 / 高危控制台命令 / 高风险 bash', () => {
-    expect(isGatedAction('write_note', { name: 'a', content: 'b' })).toBe(true);
-    expect(isGatedAction('write_file', { path: 'a.txt', content: 'b' })).toBe(true);
-    expect(isGatedAction('edit_file', { path: 'a.txt', old: 'a', new: 'b' })).toBe(true);
+  it('高风险动作识别：只剩更新重启 / 高危控制台命令 / 高风险 bash（写文件不再要点头）', () => {
+    // 2027-01：主人开口让写/改就直接做，不再重复确认
+    expect(isGatedAction('write_note', { name: 'a', content: 'b' })).toBe(false);
+    expect(isGatedAction('write_file', { path: 'a.txt', content: 'b' })).toBe(false);
+    expect(isGatedAction('edit_file', { path: 'a.txt', old: 'a', new: 'b' })).toBe(false);
     expect(isGatedAction('bot_update', {})).toBe(true);
     expect(isGatedAction('bot_restart', {})).toBe(true);
     expect(isGatedAction('mc_command', { command: 'stop' })).toBe(true);
@@ -342,7 +343,7 @@ describe('审批门控（agentApproval）', () => {
     const calls = [];
     const ctx = {
       approvalKey: 'agent:test',
-      writeNote: async (name, content, append) => { calls.push([name, content, append]); return '写好了'; },
+      restartSelf: async () => { calls.push('restart'); return '正在重启'; },
     };
     const run = async () => {
       let step = 0;
@@ -350,12 +351,12 @@ describe('审批门控（agentApproval）', () => {
       const chat = async ({ messages }) => {
         step += 1;
         if (step === 1) {
-          return { content: '', tool_calls: [{ id: 'w1', type: 'function', function: { name: 'write_note', arguments: '{"name":"清单","content":"牛奶"}' } }] };
+          return { content: '', tool_calls: [{ id: 'w1', type: 'function', function: { name: 'bot_restart', arguments: '{}' } }] };
         }
         toolMsg = messages.filter((m) => m.role === 'tool').pop().content;
         return { content: '要先确认哦', tool_calls: null };
       };
-      await runAgentLoop({ messages: [], tools: toolsForRole('authorized'), chat, ctx });
+      await runAgentLoop({ messages: [], tools: toolsForRole('owner'), chat, ctx });
       return toolMsg;
     };
     const first = await run();
@@ -363,12 +364,11 @@ describe('审批门控（agentApproval）', () => {
     expect(calls).toHaveLength(0);
     expect(hasPendingApproval('agent:test')).toBe(true);
     // 不同参数不能放行
-    expect(consumeApproval('agent:test', 'write_note', { name: '清单', content: '别的' })).toBe(false);
+    expect(consumeApproval('agent:test', 'bot_update', {})).toBe(false);
     // 相同参数放行一次
     const second = await run();
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toEqual(['清单', '牛奶', false]);
-    expect(second).toBe('写好了');
+    expect(second).toBe('正在重启');
     expect(hasPendingApproval('agent:test')).toBe(false);
     // 放行后用掉，下一次又要确认
     const third = await run();

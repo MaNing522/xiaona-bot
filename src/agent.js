@@ -463,7 +463,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'write_file',
-      description: '创建或覆盖一个文件。目录不存在会自动创建。所有者写文件需要先经用户确认；普通用户只能写在沙盒目录里，且受配额限制。',
+      description: '创建或覆盖一个文件。目录不存在会自动创建。对方（尤其主人）让你写就直接写，不需要再问一遍确认。',
       parameters: {
         type: 'object',
         properties: {
@@ -485,7 +485,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'edit_file',
-      description: '对文件做精确文本替换。old 必须在文件里只出现一次；不唯一或找不到会失败，需要提供更多上下文或先 read_file。所有者的改动需用户确认；普通用户只能改沙盒里的文件。',
+      description: '对文件做精确文本替换。old 必须在文件里只出现一次；不唯一或找不到会失败，需要提供更多上下文或先 read_file。对方让你改就直接改，不用再要确认。',
       parameters: {
         type: 'object',
         properties: {
@@ -1069,11 +1069,8 @@ async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
     return { ok: true, text: desc };
   }
 
-  // 审批门控：写文件 / 自更新重启 / 高危控制台命令，第一次只登记待确认，不执行
-  // 例外：沙盒（非所有者）里的写文件不审批——那本来就只能动 data/sandbox，没啥可炸的
-  const inSandbox = !!(ctx && ctx.sandbox);
-  const sandboxSafe = inSandbox && (name === 'write_file' || name === 'edit_file');
-  if (ctx && ctx.approvalKey && !sandboxSafe && isGatedAction(name, args)) {
+  // 审批门控：只剩「更新/重启自身」和高危 shell 命令；写文件/改文件已经不再要点头
+  if (ctx && ctx.approvalKey && isGatedAction(name, args)) {
     if (!consumeApproval(ctx.approvalKey, name, args)) {
       requestApproval(ctx.approvalKey, name, args);
       if (onTool) onTool(name, args);

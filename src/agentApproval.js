@@ -1,9 +1,10 @@
 // ============================================================
 // agentApproval.js - 高风险工具的操作审批门控
 //
-// 移植自 neruva-control 的 gated actions / pending_approval 思路：
-//   · 写文件（write_note）与自更新/重启、危险的 MC 控制台命令，第一次调用不直接执行
-//   · 返回「需要用户确认」，并把待确认操作按会话暂存
+// 只对「把自己搞挂」的操作设闸：从 GitHub 更新、重启自身。
+// 写文件 / 改文件 / 写笔记**不再**要主人点头——他既然已经开口让改，就是同意了，
+// 再来一遍「确认」纯属折腾（2027-01 改）。沙盒里的文件同理。
+//   · 第一次调用不直接执行，返回「需要用户确认」，按会话暂存
 //   · 下一轮用户明确回复「确认/同意/可以…」后，模型再次调用同一工具（参数一致）才放行
 //   · 用户拒绝或换了话题，待确认操作自动失效；5 分钟过期
 // ============================================================
@@ -13,8 +14,8 @@ import { BLOCKED_BASH_PATTERNS, GATED_BASH_PATTERNS } from './agentCodeTools.js'
 
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
 
-/** 一律需要确认的工具 */
-const GATED_ACTIONS = new Set(['write_note', 'write_file', 'edit_file', 'bot_update', 'bot_restart']);
+/** 一律需要确认的工具：只剩「更新/重启自身」这类会把自己搞挂的操作 */
+const GATED_ACTIONS = new Set(['bot_update', 'bot_restart']);
 
 /**
  * mc_command 的高危命令（类似 neruva 对 git push/reset、rm -r 等的门控）：
