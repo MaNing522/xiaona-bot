@@ -1,20 +1,16 @@
-// 移植自 neruva-control 的 agent 设计单测：工具目录按需披露、技能手册、行动经验、审批门控。
+// 移植自 neruva-control 的 agent 设计单测：工具目录按需披露、技能手册、行动经验。
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { AGENT_TOOLS, toolsForRole, runAgentLoop } from '../src/agent.js';
-import { buildToolPrompt } from '../src/promptTools.js';
+import { buildToolPrompt, userTextOf } from '../src/promptTools.js';
 import { renderToolIndex, describeTool, TOOL_SUMMARIES } from '../src/toolCatalog.js';
 import { listSkills, loadSkill, skillsPreamble, summaryOf } from '../src/skills.js';
 import {
   classifyTask, inferApp, rememberStep, rememberTaskEnd, recallLessons,
   formatLessonsPreamble, checkActionSafety, clearAgentLessons, initAgentLessons,
 } from '../src/agentLessons.js';
-import {
-  isGatedAction, consumeApproval, hasPendingApproval, resetApprovals,
-  isAffirmative, isNegative, userTextOf, clearPendingApproval,
-} from '../src/agentApproval.js';
 import {
   readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool,
   readBackgroundTool, webFetchTool, todoWriteTool, repoMapTool, MAX_BASH_TIMEOUT_MS,
@@ -306,73 +302,10 @@ describe('行动经验 / 教训（agentLessons）', () => {
   });
 });
 
-describe('审批门控（agentApproval）', () => {
-  afterEach(() => resetApprovals());
-
-  it('高风险动作识别：只剩更新重启 / 高危控制台命令 / 高风险 bash（写文件不再要点头）', () => {
-    // 2027-01：主人开口让写/改就直接做，不再重复确认
-    expect(isGatedAction('write_note', { name: 'a', content: 'b' })).toBe(false);
-    expect(isGatedAction('write_file', { path: 'a.txt', content: 'b' })).toBe(false);
-    expect(isGatedAction('edit_file', { path: 'a.txt', old: 'a', new: 'b' })).toBe(false);
-    expect(isGatedAction('bot_update', {})).toBe(true);
-    expect(isGatedAction('bot_restart', {})).toBe(true);
-    expect(isGatedAction('mc_command', { command: 'stop' })).toBe(true);
-    expect(isGatedAction('mc_command', { command: 'op Steve' })).toBe(true);
-    expect(isGatedAction('mc_command', { command: 'data modify entity @e' })).toBe(true);
-    expect(isGatedAction('mc_command', { command: 'time set day' })).toBe(false);
-    expect(isGatedAction('run_bash', { command: 'git push origin main' })).toBe(true);
-    expect(isGatedAction('run_bash', { command: 'rm -r /tmp/foo' })).toBe(true);
-    expect(isGatedAction('run_bash', { command: 'npm test' })).toBe(false);
-    // 毁灭性命令走执行器直接拦截，不进入审批（不会先问用户再拒绝）
-    expect(isGatedAction('run_bash', { command: 'sudo rm -rf /' })).toBe(false);
-    expect(isGatedAction('web_search', { query: 'x' })).toBe(false);
-  });
-
-  it('确认回复与元数据正文提取', () => {
-    expect(isAffirmative('确认')).toBe(true);
-    expect(isAffirmative('好的')).toBe(true);
-    expect(isAffirmative('ok')).toBe(true);
-    expect(isAffirmative('确认一下天气')).toBe(false);
-    expect(isNegative('算了')).toBe(true);
-    expect(isNegative('取消')).toBe(true);
+describe('本轮元数据行的正文提取（promptTools.userTextOf）', () => {
+  it('从「消息内容:[ 昵称: 正文 ]」里只取正文', () => {
     expect(userTextOf('[当前对话:私信]消息内容:[ 小明: 确认 ]')).toBe('确认');
     expect(userTextOf('[当前对话:私信]消息内容:[ 确认 ]')).toBe('确认');
-  });
-
-  it('第一次调用被拦截并要求确认，确认后同参数才放行（用后即删）', async () => {
-    const calls = [];
-    const ctx = {
-      approvalKey: 'agent:test',
-      restartSelf: async () => { calls.push('restart'); return '正在重启'; },
-    };
-    const run = async () => {
-      let step = 0;
-      let toolMsg = '';
-      const chat = async ({ messages }) => {
-        step += 1;
-        if (step === 1) {
-          return { content: '', tool_calls: [{ id: 'w1', type: 'function', function: { name: 'bot_restart', arguments: '{}' } }] };
-        }
-        toolMsg = messages.filter((m) => m.role === 'tool').pop().content;
-        return { content: '要先确认哦', tool_calls: null };
-      };
-      await runAgentLoop({ messages: [], tools: toolsForRole('owner'), chat, ctx });
-      return toolMsg;
-    };
-    const first = await run();
-    expect(first).toContain('需要用户确认');
-    expect(calls).toHaveLength(0);
-    expect(hasPendingApproval('agent:test')).toBe(true);
-    // 不同参数不能放行
-    expect(consumeApproval('agent:test', 'bot_update', {})).toBe(false);
-    // 相同参数放行一次
-    const second = await run();
-    expect(calls).toHaveLength(1);
-    expect(second).toBe('正在重启');
-    expect(hasPendingApproval('agent:test')).toBe(false);
-    // 放行后用掉，下一次又要确认
-    const third = await run();
-    expect(third).toContain('需要用户确认');
-    clearPendingApproval('agent:test');
+    expect(userTextOf('没有标签的原文')).toBe('没有标签的原文');
   });
 });

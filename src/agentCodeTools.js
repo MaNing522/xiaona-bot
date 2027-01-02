@@ -4,7 +4,7 @@
 // 移植自 neruva-control 的 _code_agent.py（execute_code_action）：
 //   · 文件：read_file / write_file / edit_file
 //   · 搜索：glob / grep（纯 Node 实现，无 rg/grep 也能用）
-//   · 命令：run_bash（危险命令永久拦截 + 高风险命令走审批门控）+ read_background
+//   · 命令：run_bash（毁灭性命令永久拦截）+ read_background
 //   · 网页：web_fetch（抓正文，HTML 去标签）
 //   · 任务清单：todo_write；项目大纲：repo_map
 // 所有路径以项目根（ROOT）为基准解析；相对路径按 cwd 解析。
@@ -33,19 +33,6 @@ export const BLOCKED_BASH_PATTERNS = [
   /\breboot\b/i,
   /:\(\)\s*\{[^}]*:\|:[^;]*;\s*\}\s*;\s*:/,
   />\s*\/dev\/sd[a-z]/i,
-];
-
-/** 高风险命令：需要用户确认（移植自 neruva-control 的 _GATED_BASH_PATTERNS） */
-export const GATED_BASH_PATTERNS = [
-  /\bgit\s+push\b/i,
-  /\bgit\s+reset\s+--hard\b/i,
-  /\bgit\s+clean\s+-[a-z]*f/i,
-  /\bnpm\s+publish\b/i,
-  /\btwine\s+upload\b/i,
-  /\bgcloud\s+(?:run|builds)\s+deploy\b/i,
-  /\brm\s+-[a-z]*r/i,
-  /\bsudo\b/i,
-  /\bcurl\b.*\|\s*(?:bash|sh)/i,
 ];
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'logs', 'voice_cache', 'models']);

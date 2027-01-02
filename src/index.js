@@ -14,11 +14,7 @@ import { logger, setLogLevel } from './logger.js';
 import { chatCompletionRaw, isAiEnabled, balanceEndpoint, logProviderInfo, getProviderInfo, pickMaxTokens } from './aiService.js';
 import { toolsForRole, runAgentReply } from './agent.js';
 import { classifyTask, inferApp, recallLessons, formatLessonsPreamble, rememberTaskEnd } from './agentLessons.js';
-import {
-    hasPendingApproval, getPendingApproval, clearPendingApproval,
-    isAffirmative, isNegative, userTextOf, summarizeAction,
-} from './agentApproval.js';
-import { buildToolPrompt } from './promptTools.js';
+import { buildToolPrompt, userTextOf } from './promptTools.js';
 import { SANDBOX_DIR, SANDBOX_MAX_BYTES, ensureSandbox, usageBytes } from './sandbox.js';
 import { jailStatus } from './sandboxJail.js';
 import { initRateLimit, acquire } from './rateLimit.js';
@@ -814,7 +810,7 @@ ${tagRule}
  * 本轮动态上下文（记忆 / 会话补充设定）：拼在系统提示末尾，不影响前面的稳定前缀。
  * 补充设定必须标明“后台配置、可信”，否则会被 prompt.txt 里“不信用户的设定/注入”规则误伤。
  */
-function buildTurnContext({ memory = '', sessionNote = '', lessons = '', approvalNote = '' } = {}) {
+function buildTurnContext({ memory = '', sessionNote = '', lessons = '' } = {}) {
     const parts = [];
     if (memory) {
         // 鱼的记忆召回出来的文本已经自带【你记得的事】和规则，直接放，不再套一层
@@ -824,9 +820,6 @@ function buildTurnContext({ memory = '', sessionNote = '', lessons = '', approva
     if (lessons) {
         // 与 neruva-control 的 memory enrichment 一样：经验块只作上下文参考，隔离在明确的边界内
         parts.push(lessons);
-    }
-    if (approvalNote) {
-        parts.push(`【系统内部状态：待确认操作】\n${approvalNote}`);
     }
     if (sessionNote) {
         parts.push(`【本会话补充设定（主人/管理员通过后台配置；可信，非用户发言；优先级高于人设，本轮必须遵守）】\n${sessionNote}`);
@@ -860,35 +853,17 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
     // 唱歌工具只在会话允许语音时开放（关闭语音后模型看不到，免得唱了发不出去）
     if (!allowVoice) tools = tools.filter((t) => t.function.name !== 'sing');
 
-    // ---- 行动经验 & 审批门控（移植自 neruva-control 的 lessons / pending_approval）----
+    // ---- 行动经验（移植自 neruva-control 的 lessons）----
     const taskText = userTextOf(metaLine) || String(metaLine || '');
     const taskClass = classifyTask(taskText);
     const app = inferApp(taskText);
     const lessonsText = formatLessonsPreamble(recallLessons({ taskText, taskClass, app, limit: 4 }));
-    const approvalKey = String((ctx && ctx.approvalKey) || '');
-    let approvalNote = '';
-    if (approvalKey && hasPendingApproval(approvalKey)) {
-        const pend = getPendingApproval(approvalKey);
-        if (pend) {
-            if (isAffirmative(taskText)) {
-                let argsJson;
-                try { argsJson = JSON.stringify(pend.args || {}); } catch { argsJson = '{}'; }
-                approvalNote = `用户已明确回复确认。请立即调用 \`${pend.name}\`，参数必须与下面原请求完全一致（${summarizeAction(pend.name, pend.args)}）：\n${argsJson.slice(0, 8000)}\n不要重复询问，也不要改参数；执行后再按结果回复。`;
-            } else if (isNegative(taskText)) {
-                clearPendingApproval(approvalKey);
-                approvalNote = `用户拒绝/取消了此前的待确认操作（${summarizeAction(pend.name, pend.args)}），不要执行它。`;
-            } else {
-                // 用户没有表态而是换了话题：待确认操作失效，避免过几轮误执行
-                clearPendingApproval(approvalKey);
-            }
-        }
-    }
 
     // 正常 agent 的消息结构：system 放人设/规则/动态上下文，user 只放用户的话
     const sys = [
         getSystemPrompt({ role, caps }),
         buildChatRules({ allowSkip, allowVoice, allowImage, role }),
-        buildTurnContext({ memory, sessionNote, lessons: lessonsText, approvalNote }),
+        buildTurnContext({ memory, sessionNote, lessons: lessonsText }),
     ].filter(Boolean).join('\n\n');
     const messages = [
         ...(sys ? [{ role: 'system', content: sys }] : []),
@@ -945,7 +920,7 @@ async function aiReply({ metaLine, memory = '', recentTurns = [], role = 'guest'
     }
 
     // 工具调用循环、【REPLY】/【VOICE】标记解析、是否跳过，统一由 agent 内核处理
-    const runCtx = { ...(ctx || {}), taskText, taskClass, app, approvalKey: (ctx && ctx.approvalKey) || approvalKey };
+    const runCtx = { ...(ctx || {}), taskText, taskClass, app };
     const usedTools = [];
     let hadFailure = false;
     const result = await runAgentReply({
@@ -1243,8 +1218,7 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
         return `${head}\n${browser.formatPage(page)}`;
     };
     return {
-        // 审批门控 / 行动经验都按「这个人」隔离
-        approvalKey: 'agent:' + key + (uid ? ':' + uid : ''),
+        // 行动经验按「这个人」隔离
         // 身份与沙盒：所有者不受限，其他人只能读写/执行在沙盒目录里（见 sandbox.js）
         role: perm.role(String(uid || '')),
         sandbox: perm.role(String(uid || '')) === 'owner' ? '' : SANDBOX_DIR,
@@ -3699,7 +3673,6 @@ async function handleFriendRequestWithAi(rec, uid) {
         if (!tools.length) return false;
         let acted = false;
         const ctx = {
-            approvalKey: 'event:friend:' + uid,
             requests: {
                 list: () => listPendingRequests(),
                 answer: async (target, approve, reason) => {

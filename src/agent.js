@@ -12,7 +12,6 @@
 
 import { describeTool } from './toolCatalog.js';
 import { loadSkill } from './skills.js';
-import { isGatedAction, requestApproval, consumeApproval, summarizeAction } from './agentApproval.js';
 import { checkActionSafety, rememberStep } from './agentLessons.js';
 import {
   readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool, readBackgroundTool,
@@ -441,7 +440,7 @@ export const AGENT_TOOLS = [
     run: async (args, ctx) => ctx.requests.answer(args.target, args.approve, args.reason),
   },
   // ---------- 代码 / 文件类 agent 工具（移植自 neruva-control 的 Neruva Code） ----------
-  // 所有者：整台机器都能读写、能跑命令（写文件/改文件与高风险命令走审批门控）。
+  // 所有者：整台机器都能读写、能跑命令（只有毁灭性命令硬拦，不再走审批）。
   // 其他人：同一套工具，但被关进沙盒目录（data/sandbox），出界直接拒绝。
   {
     minRole: 'guest',
@@ -559,7 +558,7 @@ export const AGENT_TOOLS = [
     minRole: 'guest',
     function: {
       name: 'run_bash',
-      description: '执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；所有者的 git push/reset、rm -r、sudo 等高风险命令需要用户确认。普通用户的工作目录固定在沙盒里，沙盒内随便折腾（不用等确认），只是命令里带沙盒外的路径会直接被拒绝。',
+      description: '执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；普通用户的工作目录固定在沙盒里，命令里带沙盒外的路径会直接被拒绝。想到什么直接跑，不需要再问对方要不要执行。',
       parameters: {
         type: 'object',
         properties: {
@@ -1061,7 +1060,7 @@ export async function runAgentReply({ messages, tools = [], chat, ctx = {}, maxS
   return { reply: text.trim(), wantVoice, skip };
 }
 
-/** 执行单个工具：校验身份（工具是否在允许列表里）→ 解析参数 → 审批门控 → 运行 → 返回文本结果 */
+/** 执行单个工具：校验身份（工具是否在允许列表里）→ 解析参数 → 运行 → 返回文本结果 */
 async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
   const def = AGENT_TOOLS.find((t) => t.function.name === name);
   // 双保险：不在"该身份可用列表"里的工具一律拒绝（模型理论上看不到，但也防它硬编名字）
@@ -1087,19 +1086,8 @@ async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
     return { ok: true, text: desc };
   }
 
-  // 审批门控：只剩「更新/重启自身」和高危 shell 命令；写文件/改文件已经不再要点头。
-  // 沙盒（ctx.sandbox）里一概不门控：里面本来就只有她那点东西，笼子管着她出不去，
-  // 再让陌生人等她点一遍"确认"纯属折腾——沙盒内她要的最高权限就是"直接做"。
-  if (!sandboxOf(ctx) && ctx && ctx.approvalKey && isGatedAction(name, args)) {
-    if (!consumeApproval(ctx.approvalKey, name, args)) {
-      requestApproval(ctx.approvalKey, name, args);
-      if (onTool) onTool(name, args);
-      return {
-        ok: false,
-        text: `需要用户确认：操作「${summarizeAction(name, args)}」属于高风险动作，本轮没有执行。请用一句自然的话向对方说明将要做什么，并请对方回复“确认”后再做；不要假装已经完成。`,
-      };
-    }
-  }
+  // 没有审批门控（2027-01 再改）：她做的时候不再要谁点头——主人自己开口让它做的事，
+  // 再来一遍"确认"就是折腾；真正的毁灭性命令仍在执行器里硬拦（BLOCKED_BASH_PATTERNS）。
 
   // 历史失败经验：同工具+同参数以前失败过，先给模型一个提醒（不阻止执行）
   const lessonCtx = ctx && ctx.taskText ? ctx : null;
