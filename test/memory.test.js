@@ -10,7 +10,6 @@ import {
   addMemory,
   listMemory,
   removeMemory,
-  clearMemory,
   memoryContext,
   memoryFacts,
   memoryRecall,
@@ -126,7 +125,7 @@ describe('recordMessage / memoryContext（按人记忆）', () => {
   });
 });
 
-describe('长期记忆（#记住 / #记忆 / #忘记 / #清除记忆）', () => {
+describe('长期记忆（#记住 / #记忆 / #忘记）', () => {
   it('add / list 保持写入顺序，返回条数', () => {
     initMemory(dir, {});
     expect(addMemory('u:1', '  喜欢猫  ')).toBe(1);
@@ -152,18 +151,6 @@ describe('长期记忆（#记住 / #记忆 / #忘记 / #清除记忆）', () => 
     expect(listMemory('u:1').map((m) => m.text)).toEqual(['B']);
     expect(removeMemory('u:1', 5)).toBe(false);
     expect(removeMemory('u:1', 0)).toBe(false);
-  });
-
-  it('clearMemory 清空这个人的全部记忆', () => {
-    initMemory(dir, {});
-    addMemory('u:1', 'A');
-    recordMessage('u:1', 'user', '聊天');
-    recordMessage('u:2', 'user', '别人的聊天');
-    expect(clearMemory('u:1')).toBe(true);
-    expect(listMemory('u:1')).toEqual([]);
-    expect(memoryContext('u:1')).toBe('');
-    expect(memoryContext('u:2')).toContain('别人的聊天');
-    expect(clearMemory('u:1')).toBe(false); // 已空
   });
 });
 

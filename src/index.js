@@ -24,7 +24,7 @@ import { queryServer, formatServer } from './mc.js';
 import { startWebUI, setOwnerNotifier, setTrialChat, setTrialReset, getWebuiPort } from './webui.js';
 import { bot, setBotConnected, setBotError, takeover, pushTakeoverMsg, takeoverOn, setSendMsg, setTakeoverMode } from './state.js';
 import { handleScheduler, initScheduler } from './scheduler.js';
-import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, clearMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
+import { initMemory, setMemoryOptions, addMemory, listMemory, removeMemory, memoryRecall, rememberMemory, historyContext, historyMessages, recordMessage, searchMemory, pruneExpired } from './memory.js';
 import { cropSquare, captureUrl } from './screenshot.js';
 import * as browser from './browser.js';
 import { parseCrossTarget, allowCrossSend, CROSS_MAX_LEN, CROSS_MAX_PER_WINDOW } from './crossSend.js';
@@ -2566,14 +2566,7 @@ async function handleCommand(event, text) {
         case '/记住':
         case '/记忆':
         case '/忘记':
-        case '/清除记忆':
             return handleMemoryCmd(event, cmd, arg);
-
-        case '/clear': {
-            const name = (event.sender && (event.sender.card || event.sender.nickname)) || '';
-            clearMemory(memoryKeyOf(event, name));
-            return sendReply(event, '已清空关于你的记忆。');
-        }
 
         // 合成转发：授权用户及以上可用（普通用户先 #申请授权），一次只发一张卡片
         case '/聊天记录': {
@@ -5129,9 +5122,6 @@ function handleMemoryCmd(event, cmd, arg) {
             ? sendReply(event, `已删除第 ${idx} 条记忆。`)
             : sendReply(event, `没有第 ${idx} 条记忆。`);
     }
-    // /清除记忆
-    clearMemory(key);
-    return sendReply(event, '已清空关于你的全部记忆。');
 }
 
 // ---------- 主人改昵称 / 换头像（OneBot/NapCat 扩展接口 set_qq_profile / set_qq_avatar） ----------

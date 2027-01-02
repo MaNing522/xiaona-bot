@@ -11,7 +11,6 @@ import {
   fishList,
   fishListAll,
   fishRemove,
-  fishClear,
   fishSearch,
   fishImportLegacy,
   relTime,
@@ -155,14 +154,11 @@ describe('鱼的记忆 · 每日配额 / 删除 / 清空', () => {
     expect(ninth.message).toContain('今天记满了');
   });
 
-  it('按序号删除与清空', () => {
+  it('按序号删除', () => {
     fishRemember('u:9', { text: '第一条记忆' });
     fishRemember('u:9', { text: '第二条记忆' });
     expect(fishRemove('u:9', 1)).toBe(true);
     expect(fishList('u:9').map((m) => m.text)).toEqual(['第二条记忆']);
     expect(fishRemove('u:9', 5)).toBe(false);
-    expect(fishClear('u:9')).toBe(true);
-    expect(fishList('u:9')).toEqual([]);
-    expect(fishClear('u:9')).toBe(false);
   });
 });

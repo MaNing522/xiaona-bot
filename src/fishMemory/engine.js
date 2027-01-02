@@ -937,18 +937,6 @@ export function fishRemove(key, index) {
   return true;
 }
 
-export function fishClear(key) {
-  const data = loadStore(key);
-  const had = data.memories.length > 0;
-  if (had || STORE_DIR) {
-    try { fs.rmSync(keyFile(key), { force: true }); } catch { /* ignore */ }
-    try { fs.rmSync(keyFile(key) + '.bak', { force: true }); } catch { /* ignore */ }
-  }
-  说话尺.delete(String(key || ''));
-  最近注入.delete(String(key || ''));
-  return had;
-}
-
 /** 按关键词搜索有效长期记忆（子串 + 分词，返回带鲜活度的条目） */
 export function fishSearch(key, kw, now = Date.now()) {
   const q = normalize(String(kw || '').trim());

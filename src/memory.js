@@ -22,7 +22,6 @@ import {
   fishRemember,
   fishList,
   fishRemove,
-  fishClear,
   fishSearch,
   fishImportLegacy,
   fishRecall,
@@ -286,22 +285,6 @@ export function listMemory(key) {
 /** 删除单条长期记忆（按序号 1 起） */
 export function removeMemory(key, index) {
   return fishRemove(String(key), index);
-}
-
-/** 清空某个人的全部记忆（长期 + 历史消息 + 旧摘要） */
-export function clearMemory(key) {
-  const k = String(key);
-  const hadFish = fishClear(k);
-  speechSeeded.delete(k);
-  const n =
-    Number(db.prepare('SELECT count(*) AS n FROM memory WHERE conv_key = ?').get(k).n) +
-    Number(db.prepare('SELECT count(*) AS n FROM messages WHERE conv_key = ?').get(k).n) +
-    Number(db.prepare('SELECT count(*) AS n FROM summary WHERE conv_key = ?').get(k).n);
-  if (!hadFish && !n) return false;
-  db.prepare('DELETE FROM messages WHERE conv_key = ?').run(k);
-  db.prepare('DELETE FROM summary WHERE conv_key = ?').run(k);
-  db.prepare('DELETE FROM memory WHERE conv_key = ?').run(k);
-  return true;
 }
 
 /** LIKE 通配符转义（用户输入里的 % _ \ 要当普通字符） */
