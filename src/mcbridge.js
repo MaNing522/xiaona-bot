@@ -1040,10 +1040,15 @@ async function streamLoop() {
     while (!stopped && gen === loopGen) {
         const ctl = new AbortController();
         streamCtl = ctl;
+        // 建连超时：线路丢包时 fetch 可能一直挂着（undici 默认要等 5 分钟），
+        // 这期间桥一直处于"连不上"状态、抓数据全部超时。20 秒还没拿到响应头就直接重连。
+        let connectTimer = setTimeout(() => ctl.abort(), 20000);
         try {
             const headers = { ...signedHeaders(''), Accept: 'text/event-stream' };
             if (lastEventId > 0) headers['Last-Event-ID'] = String(lastEventId);
             const res = await fetch(cfg.base + '/bridge/stream', { headers, signal: ctl.signal });
+            clearTimeout(connectTimer);
+            connectTimer = null;
             if (!res.ok) {
                 const t = await res.text().catch(() => '');
                 throw new Error(`HTTP ${res.status} ${t.slice(0, 140)}`);
@@ -1072,6 +1077,7 @@ async function streamLoop() {
             }
             throw new Error('事件流已结束');
         } catch (e) {
+            if (connectTimer) clearTimeout(connectTimer);
             connected = false;
             if (stopped || gen !== loopGen) return;
             logger.error('[MC桥] 连接中断:', e.message, '→ 3 秒后重连');

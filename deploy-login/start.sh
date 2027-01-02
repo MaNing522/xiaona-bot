@@ -89,7 +89,8 @@ echo "[$(date '+%F %T')] 启动登录服 ${LOGIN_PORT}..."
     done
 ) &
 LOGIN_PID=$!
-echo "${LOGIN_PID}" > login.pid
+# 不要把守护子 shell 的 PID 写进 login.pid：restart-login.sh 会按它 kill，
+# 覆盖掉 java PID 时会误杀守护循环，之后登录服退出就再也没人拉起。login.pid 由守护内部写 java PID。
 
 # 登录服就绪再拉代理：主服还在加载时登录服会按“服务器已关闭”提示，
 # 总比玩家在启动窗口期一直被“连接超时”好。
