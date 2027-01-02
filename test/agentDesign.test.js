@@ -93,24 +93,29 @@ describe('原有工具与代码 agent 工具合并', () => {
     ]));
     for (const role of ['guest', 'authorized', 'admin', 'master']) {
       const list = names(role);
-      for (const n of ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'web_fetch', 'repo_map']) {
+      // 抓网页、项目大纲仍是所有者专属
+      for (const n of ['web_fetch', 'repo_map']) {
         expect(list).not.toContain(n);
+      }
+      // 读写与命令对所有人开放，但执行时被关在沙盒里（见 sandbox.test.js）
+      for (const n of ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash']) {
+        expect(list).toContain(n);
       }
     }
     expect(names('guest')).toContain('web_search');
     expect(names('guest')).toContain('todo_write');
   });
 
-  it('所有者提示词同时列出原有工具与代码工具', () => {
+  it('所有者提示词同时列出原有工具与代码工具；普通用户被提示词告知只能动沙盒', () => {
     const p = buildToolPrompt({ role: 'owner' });
     expect(p).toContain('read_file');
     expect(p).toContain('run_bash');
     expect(p).toContain('mc_command');
     expect(p).toContain('write_note');
-    // 普通用户看不到代码工具
+    // 普通用户也有这套工具，但提示词里写明只能在沙盒里用
     const g = buildToolPrompt({ role: 'guest' });
-    expect(g).not.toContain('read_file');
-    expect(g).not.toContain('run_bash');
+    expect(g).toContain('run_bash');
+    expect(g).toContain('沙盒');
   });
 });
 
@@ -164,9 +169,6 @@ describe('代码 agent 动作工具', () => {
     for (const n of ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'read_background']) {
       expect(names).toContain(n);
     }
-    // 普通用户看不到，免得人人能跑命令
-    const guestNames = toolsForRole('guest').map((t) => t.function.name);
-    expect(guestNames).not.toContain('run_bash');
     // 真跑一次，证明给模型的不只是名字
     const bash = AGENT_TOOLS.find((t) => t.function.name === 'run_bash');
     const out = bash.run({ command: 'echo from-chat' }, {});

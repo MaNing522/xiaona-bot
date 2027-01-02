@@ -18,9 +18,32 @@ import {
   readFileTool, writeFileTool, editFileTool, globTool, grepTool, runBashTool, readBackgroundTool,
   webFetchTool, todoWriteTool, repoMapTool,
 } from './agentCodeTools.js';
+import {
+  resolveInSandbox, assertQuota, assertSandboxCommand, ensureSandbox,
+} from './sandbox.js';
 
 /** 身份高低（数值越大越高） */
 export const ROLE_RANK = { guest: 0, authorized: 1, admin: 2, master: 3, owner: 4 };
+
+/**
+ * 工作目录：所有者用 codeCwd（默认项目根），其他人被关进 ctx.sandbox。
+ * 沙盒里的相对路径按沙盒解析；绝对路径、~、.. 越界一律拒绝。
+ */
+function sandboxOf(ctx) {
+    return (ctx && ctx.sandbox) || '';
+}
+
+function workCwd(ctx) {
+    const sb = sandboxOf(ctx);
+    if (sb) return ensureSandbox(sb);
+    return (ctx && ctx.codeCwd) || undefined;
+}
+
+/** 把要操作的路径关进沙盒（所有者时原样返回，不做限制） */
+function confine(p, ctx) {
+    const sb = sandboxOf(ctx);
+    return sb ? resolveInSandbox(p, sb) : p;
+}
 
 /**
  * 工具注册表。每项：
@@ -417,49 +440,52 @@ export const AGENT_TOOLS = [
     run: async (args, ctx) => ctx.requests.answer(args.target, args.approve, args.reason),
   },
   // ---------- 代码 / 文件类 agent 工具（移植自 neruva-control 的 Neruva Code） ----------
-  // 仅所有者可用（能读项目源码与 .env、执行命令）；写文件/改文件与高风险命令走审批门控。
+  // 所有者：整台机器都能读写、能跑命令（写文件/改文件与高风险命令走审批门控）。
+  // 其他人：同一套工具，但被关进沙盒目录（data/sandbox），出界直接拒绝。
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'read_file',
-      description: '读取本地文件内容（最多返回前 5000 字符）。相对路径按项目根目录解析。修改任何文件前必须先 read_file 核对原文。',
+      description: '读取本地文件内容（最多返回前 5000 字符）。修改任何文件前必须先 read_file 核对原文。',
       parameters: {
         type: 'object',
-        properties: { path: { type: 'string', description: '文件路径（相对项目根，或绝对路径）' } },
+        properties: { path: { type: 'string', description: '文件路径（所有者相对项目根；其他人相对沙盒目录）' } },
         required: ['path'],
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
-      const r = readFileTool(String(args.path || ''), cwd);
+      const cwd = workCwd(ctx);
+      const r = readFileTool(confine(String(args.path || ''), ctx), cwd);
       return `文件：${r.path}（${r.n_bytes} 字节${r.truncated ? '，仅显示前 5000 字符' : ''}）\n${r.content}`;
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'write_file',
-      description: '创建或覆盖一个本地文件（需要用户确认后才执行）。会提示模型先向用户说明并等待“确认”。目录不存在会自动创建。',
+      description: '创建或覆盖一个文件。目录不存在会自动创建。所有者写文件需要先经用户确认；普通用户只能写在沙盒目录里，且受配额限制。',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: '文件路径（相对项目根，或绝对路径）' },
+          path: { type: 'string', description: '文件路径（所有者相对项目根；其他人相对沙盒目录）' },
           content: { type: 'string', description: '要写入的完整文本内容' },
         },
         required: ['path', 'content'],
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
-      const r = writeFileTool(String(args.path || ''), String(args.content ?? ''), cwd);
+      const cwd = workCwd(ctx);
+      const content = String(args.content ?? '');
+      if (sandboxOf(ctx)) assertQuota(Buffer.byteLength(content, 'utf8'));
+      const r = writeFileTool(confine(String(args.path || ''), ctx), content, cwd);
       return `已写入 ${r.path}（${r.wrote_bytes} 字节）`;
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'edit_file',
-      description: '对文件做精确文本替换（需要用户确认后才执行）。old 必须在文件里只出现一次；不唯一或找不到会失败，需要提供更多上下文或先 read_file。',
+      description: '对文件做精确文本替换。old 必须在文件里只出现一次；不唯一或找不到会失败，需要提供更多上下文或先 read_file。所有者的改动需用户确认；普通用户只能改沙盒里的文件。',
       parameters: {
         type: 'object',
         properties: {
@@ -471,52 +497,53 @@ export const AGENT_TOOLS = [
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
-      const r = editFileTool(String(args.path || ''), String(args.old ?? ''), String(args.new ?? ''), cwd);
+      const cwd = workCwd(ctx);
+      const target = confine(String(args.path || ''), ctx);
+      const r = editFileTool(target, String(args.old ?? ''), String(args.new ?? ''), cwd);
       return `已修改 ${r.edited}（${r.delta_bytes >= 0 ? '+' : ''}${r.delta_bytes} 字节）`;
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'glob',
-      description: "按通配符找文件，例如 'src/**/*.js' 或 '*.md'（最多返回 200 个）。",
+      description: "按通配符找文件，例如 '**/*.js' 或 '*.md'（最多返回 200 个）。",
       parameters: {
         type: 'object',
         properties: {
           pattern: { type: 'string', description: 'glob 模式，如 src/**/*.js' },
-          dir: { type: 'string', description: '搜索目录（可选，默认项目根）' },
+          dir: { type: 'string', description: '搜索目录（可选，默认项目根 / 沙盒目录）' },
         },
         required: ['pattern'],
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
-      const r = globTool(String(args.pattern || ''), String(args.dir || '.'), cwd);
+      const cwd = workCwd(ctx);
+      const r = globTool(String(args.pattern || ''), confine(String(args.dir || '.'), ctx), cwd);
       if (!r.n_matches) return '没有匹配的文件。';
       return `匹配 ${r.n_matches} 个文件${r.truncated ? '（已截断）' : ''}：\n${r.paths.join('\n')}`;
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'grep',
-      description: '在项目里按正则搜索文本。output_mode：files（只列文件）/ content（带行号内容）/ count（每文件命中数）。适合先定位再 read_file。',
+      description: '按正则搜索文本。output_mode：files（只列文件）/ content（带行号内容）/ count（每文件命中数）。适合先定位再 read_file。',
       parameters: {
         type: 'object',
         properties: {
           pattern: { type: 'string', description: '正则表达式' },
           glob: { type: 'string', description: '文件名过滤（可选，如 *.js）' },
-          dir: { type: 'string', description: '搜索目录（可选，默认项目根）' },
+          dir: { type: 'string', description: '搜索目录（可选，默认项目根 / 沙盒目录）' },
           output_mode: { type: 'string', description: 'files | content | count（默认 files）' },
         },
         required: ['pattern'],
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const cwd = workCwd(ctx);
       const r = grepTool(String(args.pattern || ''), {
-        dir: String(args.dir || '.'),
+        dir: confine(String(args.dir || '.'), ctx),
         glob: String(args.glob || ''),
         output_mode: String(args.output_mode || 'files'),
         cwd,
@@ -525,10 +552,10 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'run_bash',
-      description: '在项目根目录执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；git push/reset、rm -r、sudo 等高风险命令需要用户确认。',
+      description: '执行一条 shell 命令（默认 30 秒超时，可用 timeout_sec 调到最多 300 秒）。background=true 用于长任务，返回 task_id 后用 read_background 查看输出。毁灭性命令会被直接拦截；所有者的 git push/reset、rm -r、sudo 等高风险命令需要用户确认；普通用户的工作目录固定在沙盒里，命令里带沙盒外的路径会直接被拒绝。',
       parameters: {
         type: 'object',
         properties: {
@@ -540,9 +567,12 @@ export const AGENT_TOOLS = [
       },
     },
     run: async (args, ctx) => {
-      const cwd = (ctx && ctx.codeCwd) || undefined;
+      const cwd = workCwd(ctx);
+      const sb = sandboxOf(ctx);
+      const command = String(args.command || '');
+      if (sb) assertSandboxCommand(command, sb);
       const sec = Number(args.timeout_sec) || 0;
-      const r = runBashTool(String(args.command || ''), {
+      const r = runBashTool(command, {
         background: args.background === true,
         cwd,
         ...(sec > 0 ? { timeoutMs: sec * 1000 } : {}),
@@ -556,7 +586,7 @@ export const AGENT_TOOLS = [
     },
   },
   {
-    minRole: 'owner',
+    minRole: 'guest',
     function: {
       name: 'read_background',
       description: '读取 run_bash background:true 启动的后台任务输出（最近若干行）与运行状态。',
@@ -1040,7 +1070,10 @@ async function execTool(name, rawArgs, ctx, allowedTools, onTool) {
   }
 
   // 审批门控：写文件 / 自更新重启 / 高危控制台命令，第一次只登记待确认，不执行
-  if (ctx && ctx.approvalKey && isGatedAction(name, args)) {
+  // 例外：沙盒（非所有者）里的写文件不审批——那本来就只能动 data/sandbox，没啥可炸的
+  const inSandbox = !!(ctx && ctx.sandbox);
+  const sandboxSafe = inSandbox && (name === 'write_file' || name === 'edit_file');
+  if (ctx && ctx.approvalKey && !sandboxSafe && isGatedAction(name, args)) {
     if (!consumeApproval(ctx.approvalKey, name, args)) {
       requestApproval(ctx.approvalKey, name, args);
       if (onTool) onTool(name, args);

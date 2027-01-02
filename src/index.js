@@ -19,6 +19,7 @@ import {
     isAffirmative, isNegative, userTextOf, summarizeAction,
 } from './agentApproval.js';
 import { buildToolPrompt } from './promptTools.js';
+import { SANDBOX_DIR, SANDBOX_MAX_BYTES, ensureSandbox, usageBytes } from './sandbox.js';
 import { initRateLimit, acquire } from './rateLimit.js';
 import { startIdleMaintenance } from './idle.js';
 import * as perm from './permission.js';
@@ -155,6 +156,14 @@ function logFeatureStates() {
     const codeToolNames = ['read_file', 'write_file', 'edit_file', 'glob', 'grep', 'run_bash', 'read_background', 'web_fetch', 'repo_map'];
     const codeTools = toolsForRole('owner').map((t) => t.function.name).filter((n) => codeToolNames.includes(n));
     logger.info(`   代码/终端工具  ${on(codeToolNames.every((n) => codeTools.includes(n)))}${ownerQq ? `  所有者 ${ownerQq}，${codeTools.length} 个工具` : '  缺 BOT_OWNER，所有人都用不了（会被当成普通用户）'}`);
+    // 沙盒：非所有者读写/跑命令都关在这个目录里，这里顺手把它建好并报一下已用空间
+    try {
+        ensureSandbox();
+        const usedMb = (usageBytes(SANDBOX_DIR) / 1024 / 1024).toFixed(1);
+        logger.info(`   普通用户沙盒   [已启用]  ${SANDBOX_DIR}（已用 ${usedMb}MB / 上限 ${(SANDBOX_MAX_BYTES / 1024 / 1024 / 1024).toFixed(1)}GB）`);
+    } catch (e) {
+        logger.warn('   普通用户沙盒   [未就绪]', e.message);
+    }
     const wordCount = librarySize();
     logger.info(`   敏感词过滤     ${on(cfg.filter.enabled !== false && wordCount > 0)}  内置 ${wordCount} 条${wordCount ? '' : '（词库缺失，转发不会过滤）'}`);
 }
@@ -1230,6 +1239,9 @@ function buildAgentCtx(key, uid = '', { images = [], notify = null, sendVoice = 
     return {
         // 审批门控 / 行动经验都按「这个人」隔离
         approvalKey: 'agent:' + key + (uid ? ':' + uid : ''),
+        // 身份与沙盒：所有者不受限，其他人只能读写/执行在沙盒目录里（见 sandbox.js）
+        role: perm.role(String(uid || '')),
+        sandbox: perm.role(String(uid || '')) === 'owner' ? '' : SANDBOX_DIR,
         search: (q) => (q ? getSearchContext(q, searchSettings().limit) : '没有提供搜索关键词。'),
         // 赞赏码：把收款用的赞赏码图片发到当前会话（base64，SnowLuma 在容器里也能取到）
         sendReward: async () => {
