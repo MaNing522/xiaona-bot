@@ -95,6 +95,12 @@ cd c:\QQBot; .\restart.bat
   SnowLuma 是 Docker 容器，`RestartPolicy=unless-stopped`（`docker update --restart=unless-stopped snowluma` 可重设），所以 QQ 登录态随容器数据卷保留；ASR 由 `start.js` 每次启动自己拉起，不用单独守护。
   验证命令：`systemctl is-enabled pm2-root; pm2 list; docker inspect snowluma --format '{{.HostConfig.RestartPolicy.Name}}'; curl -s 127.0.0.1:8899/health`。
 - **「机器人老掉线」先查服务器 swap（2026-11-14 踩过）**：阿里云镜像在 `/etc/sysctl.d/99-apsara-sysctl.conf` 里把 `vm.swappiness` 设成 `0`，1.7G 内存的机器上用满后内核不肯换出匿名页，只能反复踢页缓存再从磁盘重读 —— 表现为 `vmstat` 的 `wa` 90%+、`b` 40+、load 40+（但单进程 CPU 都很低），QQ/SnowLuma 被拖到每分钟掉线一次（bot 日志刷 `[连接] 已断开，3秒后重连…`）。已改为 `60`，写在 `/etc/sysctl.conf` 和 `/etc/sysctl.d/99-zzzz-swappiness.conf`（后者排序在 apsara 之后，防止被覆盖）。排查三连：`cat /proc/sys/vm/swappiness`、`vmstat 1 3`、`free -m`（看 Swap 是否 `used` 恒为 0）。
+- **2027-01-02 登录超时/桥反复断连修复**（主服 3.3.3 / 登录服 nameagent 内联版 / paper-global 限速 5000）：
+  - 中文名玩家在登录服被 Paper 的 `net.minecraft.util.StringUtil#isValidPlayerName`（**Mojang 名**，不是 Yarn 的 `StringHelper`）判非法 → `IllegalArgumentException` 把登录服连接打断，Velocity 报「无法将您连接至 login」。`login-name-agent` 现在同时改写 `net/minecraft/util/StringUtil`，校验逻辑**内联进字节码**（不要引用 agent 里的其它类，Paper 的类加载器看不到 agent 类路径会 `NoClassDefFoundError`；方法体必须完整写给 ClassWriter 并 `COMPUTE_FRAMES`，否则 `ClassFormatError`/`VerifyError`）。
+  - `config/paper-global.yml` 的 `packet-limiter.all-packets.max-packet-rate` 默认 `500.0`（7 秒窗口）→ 正常客户端和机器人会被 `You are sending too many packets, :(` 踢出，已改 `5000.0`（登录服同样）。
+  - 桥 SSE 心跳 `HEARTBEAT_MS` 10 秒→3 秒：简幻欢线路/防护会在空闲 15~20 秒左右掐断 HTTP 长连接，旧心跳刚好压在边缘，表现为每次连上 10~20 秒就「🔌 事件流已断开」、机器人抓数据超时。`/bridge/status` 的 `streamClients` 稳定为 1 即正常。
+  - `restart-login.sh` 改为自己 `pkill` 旧 Paper 并直接拉起登录服，不再依赖 start.sh 的守护循环（以前 `login.pid` 被外层写成守护子 shell PID，被 kill 后守护死掉、登录服再也起不来）；`start.sh` 不再覆盖 `login.pid`。三端 SkinsRestorer `advanced.noConnections: true`。
+  - bot 侧 `mcbridge.js` 的 SSE 建连加了 20 秒超时（之前 fetch 卡住要等 undici 默认 5 分钟）。
 
 ## 6. 约定与文件地图
 
