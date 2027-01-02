@@ -160,8 +160,13 @@ export function reasoningParams(ai) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 主接口熔断时间点：失败（掉线/429/5xx）后 5 分钟内直接走备用接口，到期再试主接口
+// 主接口熔断时间点：主接口把 5 次机会用光还失败后，5 分钟内直接走备用接口，到期再试主接口
 let primaryDownUntil = 0;
+
+/** 主模型最多试几次：先自己试 5 次，全失败才换下一个接口 */
+const PRIMARY_ATTEMPTS = 5;
+/** 备用接口自己试几次 */
+const FALLBACK_ATTEMPTS = 3;
 
 // 网络层可重试的错误码：DNS 临时失败（EAI_AGAIN，家宽路由器最常见）、
 // 连接被重置/拒绝、网络不可达、undici 自己的连接错误
@@ -181,7 +186,7 @@ function errCodeOf(e) {
   return '';
 }
 
-/** 是不是「网络抖动」这类重试一次就能好的错误（超时除外，超时重试太耗时间） */
+/** 是不是「网络抖动」这类错误（超时也算可重试，但由 isRetriableFailure 那边一并判定） */
 function isTransientNetErr(e) {
   if (!e || e.name === 'TimeoutError' || e.name === 'AbortError') return false;
   if (RETRYABLE_CODES.has(errCodeOf(e))) return true;
@@ -415,40 +420,28 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
   let streamedAny = false;
 
   /**
-   * 向指定接口发一次请求。
+   * 向指定接口发**一次**请求（不重试）。
    * 返回 content / tool_calls / finishReason；finishReason 用于识别"被思维链吃光"的情况。
-   * 网络抖动（DNS 临时失败、连接被重置）自动重试，最多 3 次，避免一句"技术问题"打发用户。
    */
-  async function sendTo(cfg) {
-    const ATTEMPTS = 3;
-    const payload = JSON.stringify({ ...body, model: cfg.model });
+  async function sendOnce(cfg, payload) {
     let res;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        res = await fetch(cfg.url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
-          body: payload,
-          signal: reqSignal,
-        });
-        break;
-      } catch (e) {
-        // 被整轮取消：不当作"服务商超时"，交给上层静默收尾
-        if (signal && signal.aborted) {
-          throw new Error('本轮已取消', { cause: e });
-        }
-        // 超时/断网这类没拿到响应的情况，单独给个能看懂的原因
-        if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
-          throw new Error(`AI 超时（${Math.round(timeoutMs / 1000)} 秒内没响应）`, { cause: e });
-        }
-        if (attempt < ATTEMPTS && isTransientNetErr(e)) {
-          const code = errCodeOf(e) || (e && e.message) || '未知错误';
-          logger.warn(`[AI] 连接失败（${code}），${400 * attempt}ms 后重试（第 ${attempt + 1}/${ATTEMPTS} 次）`);
-          await sleep(400 * attempt);
-          continue;
-        }
-        throw new Error(`连不上 AI 服务：${e && e.message ? e.message : e}`, { cause: e });
+    try {
+      res = await fetch(cfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
+        body: payload,
+        signal: reqSignal,
+      });
+    } catch (e) {
+      // 被整轮取消：不当作"服务商超时"，交给上层静默收尾
+      if (signal && signal.aborted) {
+        throw new Error('本轮已取消', { cause: e });
       }
+      // 超时/断网这类没拿到响应的情况，单独给个能看懂的原因
+      if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+        throw new Error(`AI 超时（${Math.round(timeoutMs / 1000)} 秒内没响应）`, { cause: e });
+      }
+      throw new Error(`连不上 AI 服务：${e && e.message ? e.message : e}`, { cause: e });
     }
     if (!res.ok) {
       // 带上服务商返回的原文（如"余额不足""model not found"），方便直接看出原因
@@ -456,7 +449,9 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
       try {
         detail = String(await res.text() || '').replace(/\s+/g, ' ').trim().slice(0, 200);
       } catch { /* 读不出就算了，状态码本身也算原因 */ }
-      throw new Error(`AI 请求失败 (${res.status})${detail ? '：' + detail : ''}`);
+      const err = new Error(`AI 请求失败 (${res.status})${detail ? '：' + detail : ''}`);
+      err.status = res.status;   // 429/5xx 值得再试；401/403/404 这类配置错立刻放弃
+      throw err;
     }
 
     // 流式：SSE 逐段解析，正文增量实时回调；tool_calls 由增量拼回完整
@@ -487,28 +482,61 @@ export async function chatCompletionRaw({ messages, temperature, maxTokens, time
     };
   }
 
+  /** 这个失败值不值得再试一次：网络抖动、超时、429/408/425/5xx 都算；401/403/404 这类配置错立刻放弃 */
+  function isRetriableFailure(e) {
+    if (!e) return false;
+    const st = Number(e.status) || 0;
+    if (st) return st === 408 || st === 425 || st === 429 || st >= 500;
+    if (isTransientNetErr(e)) return true;
+    return /AI 超时|流式响应中断|返回格式异常|socket hang up|fetch failed/i.test(String(e.message || ''));
+  }
+
   /**
-   * 主接口优先；失败（掉线/429/5xx）且配了备用接口时，切换过去并熔断 5 分钟，
-   * 期间直接走备用，避免每条消息都先在坏接口上超时一次。
+   * 向指定接口发请求，失败自己重试。
+   * 主模型给 PRIMARY_ATTEMPTS（5）次机会，全失败才换下一个接口；备用接口给 FALLBACK_ATTEMPTS（3）次。
+   */
+  async function sendTo(cfg, attempts = FALLBACK_ATTEMPTS) {
+    const payload = JSON.stringify({ ...body, model: cfg.model });
+    let last;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await sendOnce(cfg, payload);
+      } catch (e) {
+        last = e;
+        if (signal && signal.aborted) throw new Error('本轮已取消', { cause: e });
+        // 已经吐过字：再试一次前端会看到重复内容
+        if (streamedAny) throw e;
+        if (attempt >= attempts || !isRetriableFailure(e)) throw e;
+        const wait = 250 * attempt;
+        logger.warn(`[AI] ${cfg.model} 第 ${attempt}/${attempts} 次失败：${String(e.message).slice(0, 120)}，${wait}ms 后重试`);
+        await sleep(wait);
+      }
+    }
+    throw last;
+  }
+
+  /**
+   * 主接口优先：**先给主模型 5 次机会**，全失败才换下一个接口，并熔断 5 分钟，
+   * 期间直接走备用，避免每条消息都先在坏接口上把 5 次机会耗一遍。
    */
   async function send() {
     if (!fallback || Date.now() >= primaryDownUntil) {
       try {
-        const r = await sendTo(primary);
+        const r = await sendTo(primary, PRIMARY_ATTEMPTS);
         primaryDownUntil = 0;
         return r;
       } catch (e) {
-        // 已经把部分正文流给前端了：不能再切备用，否则内容会重复
-        if (streamedAny) throw e;
+        // 已经把部分正文流给前端了 / 整轮被取消：不能再切备用
+        if (streamedAny || (signal && signal.aborted)) throw e;
         if (!fallback) throw e;
-        logger.warn(`[AI] 主接口（${primary.model}）失败：${String(e.message).slice(0, 120)}；临时切到备用 ${fallback.model}`);
+        logger.warn(`[AI] 主接口（${primary.model}）试了 ${PRIMARY_ATTEMPTS} 次仍失败：${String(e.message).slice(0, 120)}；换备用 ${fallback.model}`);
         primaryDownUntil = Date.now() + 5 * 60 * 1000;
       }
     }
     try {
-      return await sendTo(fallback);
+      return await sendTo(fallback, FALLBACK_ATTEMPTS);
     } catch (e) {
-      if (streamedAny) throw e;
+      if (streamedAny || (signal && signal.aborted)) throw e;
       throw new Error(`主接口不可用，备用接口（${fallback.model}）也失败：${e.message}`, { cause: e });
     }
   }

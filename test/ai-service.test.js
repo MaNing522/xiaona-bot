@@ -164,17 +164,17 @@ describe('chatCompletionRaw（网络抖动重试）', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('重试 3 次仍失败才报「连不上 AI 服务」', async () => {
+  it('主模型试满 5 次仍失败才报「连不上 AI 服务」', async () => {
     const fetchMock = vi.fn(async () => { throw netErr('ECONNRESET'); });
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(
       chatCompletionRaw({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 }),
     ).rejects.toThrow(/连不上 AI 服务/);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  }, 15000);
 
-  it('非网络类异常不重试', async () => {
+  it('非网络类异常不重试（配置错就别耗 5 次）', async () => {
     const fetchMock = vi.fn(async () => { throw new TypeError('boom'); });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -184,7 +184,7 @@ describe('chatCompletionRaw（网络抖动重试）', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('超时不重试（避免用户等成倍时间）', async () => {
+  it('超时也重试，主模型 5 次都没响应才报「AI 超时」', async () => {
     const timeoutErr = new Error('The operation was aborted due to timeout');
     timeoutErr.name = 'TimeoutError';
     const fetchMock = vi.fn(async () => { throw timeoutErr; });
@@ -193,6 +193,18 @@ describe('chatCompletionRaw（网络抖动重试）', () => {
     await expect(
       chatCompletionRaw({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 }),
     ).rejects.toThrow(/AI 超时/);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  }, 15000);
+
+  it('429 先重试，第 3 次成功就正常返回', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"error":"rate limited"}', { status: 429 }))
+      .mockResolvedValueOnce(new Response('{"error":"rate limited"}', { status: 429 }))
+      .mockResolvedValueOnce(reply('终于好了'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const r = await chatCompletionRaw({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 500 });
+    expect(r.content).toBe('终于好了');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  }, 15000);
 });

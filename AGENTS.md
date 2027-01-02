@@ -136,6 +136,7 @@ cd c:\QQBot; .\restart.bat
 - **可切换后端（都在 config.json，网页「全局设置」可改，热加载即生效）**：
   - `search`：`provider` = `off`/`deepseek`（默认）/`baidu`/`custom`，`limit`、`customUrl`。deepseek 走**模型内置服务端工具** `deepseek_web_search`（`POST https://api.deepseek.com/chat/completions`，tools 声明、关闭思考；来源取 `server_tool_calls[].calls[].sources`，无 sources 时回退 `annotations`/总结文本；**不再调用独立的 `/v1/tools/search`**；复用 `.env` 的 `AI_API_KEY`）；baidu 用 `BAIDU_SEARCH_KEY`（千帆 ai_search，**不要传 model**，否则走没权限的智能总结模式）；custom 用 `SEARCH_CUSTOM_KEY`。
   - `vision`：`provider` = `ai`（主模型）/`custom`（OpenAI 兼容 /chat/completions，支持 image_url）/`off`，`customUrl`、`customModel`；密钥 `VISION_CUSTOM_KEY`。
+  - **重试与切备用（2027-01 改）**：`aiService.chatCompletionRaw` 的 `sendTo(cfg, attempts)`——**主模型先自己试 5 次**（`PRIMARY_ATTEMPTS`），5 次都失败才换下一个接口（`.env` 的备用 / 网页选的接口），备用自己试 3 次（`FALLBACK_ATTEMPTS`）。可重试的失败：网络抖动（`isTransientNetErr`）、超时、429/408/425/5xx、流式中断、返回格式异常；401/403/404 这类配置错**立刻放弃**不浪费次数。退避 `250ms × 第几次`，重试不会在已经往流里吐过字之后发生（否则前端看到重复内容）。主接口 5 次全败后仍熔断 5 分钟，期间直接走备用。
   - `tts`：`provider` = `''`（按 .env 自动）/`xiaomi`/`edge`，`xiaomiVoice`、`voice`、`rate`、`volume`（留空回退 `.env` 的 `TTS_*`；`tts.js` 每次合成现读，热加载生效）。
   - `asr`：`provider` = `mimo`/`local`/`custom`，`language` = auto/zh/en（见上文语音识别）；`customUrl`/`customModel`/`customKey` 供 custom 后端。
   - `bridge`：`mode` = `''`（用 `.env` 的 `MC_BRIDGE_URL`）/`off`/`loopback`/`lan`/`public`，`port`、`lanHost`、`publicUrl`。切换由 `src/index.js` 的 `applyLiveConfig()` → `applyBridgeConfig()` 热重连（`src/mcbridge.js`，`bridgeTargetOf` 是算地址的纯函数）；密钥/桥接群仍看 `.env`。
